@@ -9,6 +9,7 @@ final class WarmupWindow: NSWindow {
 
 final class WarmupAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
+    private var controller: AppController?
     private let service = SMAppService.agent(plistName: "com.minhle.brainwarmup.monitor.plist")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -20,12 +21,36 @@ final class WarmupAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
         NSApp.mainMenu = mainMenu
+
+        let launchMode = SessionRules.launchMode(from: CommandLine.arguments)
+        let controller = AppController(
+            initialLaunchMode: launchMode,
+            onCloseApp: {
+                NSApp.terminate(nil)
+            }
+        )
+        self.controller = controller
+
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleAutoWarmupNotification),
+            name: Notification.Name(SessionRules.autoWarmupNotification),
+            object: nil
+        )
+
         registerMonitor()
-        showWarmup()
+        showWindow()
+    }
+
+    @objc private func handleAutoWarmupNotification() {
+        Task { @MainActor in
+            controller?.triggerIdleWarmupIfNeeded()
+            showWindow()
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        showWarmup()
+        showWindow()
         return true
     }
 
@@ -68,16 +93,17 @@ final class WarmupAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         }
     }
 
-    private func showWarmup() {
+    private func showWindow() {
         if let window {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
+        guard let controller else { return }
 
         let window = WarmupWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
+            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -87,11 +113,9 @@ final class WarmupAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
-        window.minSize = NSSize(width: 640, height: 460)
+        window.minSize = NSSize(width: 720, height: 500)
         window.level = .normal
-        let hostingView = NSHostingView(rootView: WarmupView(onClose: {
-            NSApp.terminate(nil)
-        }))
+        let hostingView = NSHostingView(rootView: HubView(controller: controller))
         hostingView.sizingOptions = []
         window.contentView = hostingView
         window.center()

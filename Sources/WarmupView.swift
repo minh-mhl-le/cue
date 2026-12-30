@@ -1,233 +1,76 @@
 import AppKit
 import SwiftUI
 
-private struct TypingResult {
-    let wordsPerMinute: Int
-    let accuracy: Int
-}
-
-private struct ArithmeticProblem {
-    let expression: String
-    let answer: Int
-
-    static func make() -> ArithmeticProblem {
-        switch Int.random(in: 0...3) {
-        case 0:
-            let first = Int.random(in: 2...100)
-            let second = Int.random(in: 2...100)
-            return ArithmeticProblem(expression: "\(first) + \(second)", answer: first + second)
-        case 1:
-            let first = Int.random(in: 2...100)
-            let second = Int.random(in: 2...100)
-            return ArithmeticProblem(expression: "\(first + second) − \(first)", answer: second)
-        case 2:
-            let first = Int.random(in: 2...12)
-            let second = Int.random(in: 2...100)
-            return ArithmeticProblem(expression: "\(first) × \(second)", answer: first * second)
-        default:
-            let first = Int.random(in: 2...12)
-            let second = Int.random(in: 2...100)
-            return ArithmeticProblem(expression: "\(first * second) ÷ \(first)", answer: second)
-        }
-    }
-}
-
-@MainActor
-private final class WarmupModel: ObservableObject {
-    enum Phase {
-        case typing(Int)
-        case math
-        case summary
-    }
-
-    @Published var phase: Phase = .typing(0)
-    @Published var typingCharacters: [Character] = []
-    @Published var remaining = 15
-    @Published var problem = ArithmeticProblem.make()
-    @Published var answer = ""
-    @Published var mathScore = 0
-    @Published var results: [TypingResult] = []
-    @Published var showingSkip = false
-    @Published var running = false
-    @Published var words = WarmupModel.makeWords()
-
-    private var deadline: Date?
-    private var timer: Timer?
-    private var attempts = 0
-    private var correctAttempts = 0
-    private var done = false
-    private let onClose: () -> Void
-
-    init(onClose: @escaping () -> Void) {
-        self.onClose = onClose
-    }
-
-    private static let vocabulary = """
-    river light near window field paper quiet morning land soft after mountain wide switch     open bridge glass coast another still across map north wind space bright early trail     reach garden point ocean often every line clear sun green build place water time     turn found mile story learn day spring walk cloud stone simple road small sound     move rest deep world bring view change shape tree listen think once light again     west under leaf far close clear blue keep path sound sky snow shore find watch
-    """.split(separator: " ").map(String.init)
-
-    private static func makeWords() -> [String] {
-        (0..<180).map { _ in vocabulary.randomElement()! }
-    }
-
-    var prompt: [Character] {
-        Array(words.joined(separator: " "))
-    }
-
-    func keyDown(_ event: NSEvent) {
-        guard !showingSkip, !done else { return }
-        if let deadline, Date() >= deadline {
-            finishRound()
-            return
-        }
-        switch phase {
-        case .typing:
-            handleTyping(event)
-        case .math:
-            handleMath(event)
-        case .summary:
-            break
-        }
-    }
-
-    private func handleTyping(_ event: NSEvent) {
-        if event.keyCode == 51 {
-            if !typingCharacters.isEmpty {
-                typingCharacters.removeLast()
-            }
-            return
-        }
-        guard let value = event.characters, value.count == 1,
-              let character = value.first,
-              character == " " || character.isLetter,
-              typingCharacters.count < prompt.count else { return }
-        if !running {
-            start(seconds: 15)
-        }
-        let index = typingCharacters.count
-        attempts += 1
-        if character == prompt[index] {
-            correctAttempts += 1
-        }
-        typingCharacters.append(character)
-    }
-
-    private func handleMath(_ event: NSEvent) {
-        if !running {
-            if event.keyCode == 36 || event.keyCode == 76 {
-                start(seconds: 120)
-            }
-            return
-        }
-        if event.keyCode == 51 {
-            if !answer.isEmpty {
-                answer.removeLast()
-            }
-            return
-        }
-        guard let value = event.characters, value.count == 1,
-              let character = value.first, character.isASCII, character.isNumber,
-              answer.count < 6 else { return }
-        answer.append(character)
-        if Int(answer) == problem.answer {
-            mathScore += 1
-            answer = ""
-            problem = ArithmeticProblem.make()
-        }
-    }
-
-    private func start(seconds: Int) {
-        running = true
-        deadline = Date().addingTimeInterval(TimeInterval(seconds))
-        remaining = seconds
-        timer?.invalidate()
-        let newTimer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
-        timer = newTimer
-        RunLoop.main.add(newTimer, forMode: .common)
-    }
-
-    private func tick() {
-        guard let deadline else { return }
-        let seconds = deadline.timeIntervalSinceNow
-        if seconds <= 0 {
-            finishRound()
-        } else {
-            remaining = Int(ceil(seconds))
-        }
-    }
-
-    private func finishRound() {
-        timer?.invalidate()
-        timer = nil
-        deadline = nil
-        running = false
-        switch phase {
-        case .typing(let index):
-            let correctlyTyped = zip(typingCharacters, prompt).filter { $0 == $1 }.count
-            let wpm = Int((Double(correctlyTyped) / 5 / 0.25).rounded())
-            let accuracy = attempts == 0 ? 0 : Int((100 * Double(correctAttempts) / Double(attempts)).rounded())
-            results.append(TypingResult(wordsPerMinute: wpm, accuracy: accuracy))
-            if index == 0 {
-                typingCharacters = []
-                words = Self.makeWords()
-                attempts = 0
-                correctAttempts = 0
-                remaining = 15
-                phase = .typing(1)
-            } else {
-                remaining = 120
-                phase = .math
-            }
-        case .math:
-            remaining = 0
-            phase = .summary
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-                self?.complete()
-            }
-        case .summary:
-            break
-        }
-    }
-
-    func complete() {
-        guard !done else { return }
-        done = true
-        timer?.invalidate()
-        timer = nil
-        onClose()
-    }
-}
-
 private struct KeyboardCapture: NSViewRepresentable {
-    let model: WarmupModel
+    let engine: SessionEngine
+    let active: Bool
 
     func makeNSView(context: Context) -> KeyView {
         let view = KeyView()
-        view.onKeyDown = { [weak model] event in model?.keyDown(event) }
-        DispatchQueue.main.async { [weak view] in
-            guard let view else { return }
-            view.window?.makeFirstResponder(view)
+        view.onKeyDown = { [weak engine] event in
+            guard let engine else { return }
+            Self.dispatch(event, to: engine)
         }
-        return view
-    }
-
-    func updateNSView(_ view: KeyView, context: Context) {
-        view.onKeyDown = { [weak model] event in model?.keyDown(event) }
-        if context.coordinator.wasShowingSkip && !model.showingSkip {
+        if active {
             DispatchQueue.main.async { [weak view] in
                 guard let view else { return }
                 view.window?.makeFirstResponder(view)
             }
         }
-        context.coordinator.wasShowingSkip = model.showingSkip
+        return view
+    }
+
+    func updateNSView(_ view: KeyView, context: Context) {
+        view.onKeyDown = { [weak engine] event in
+            guard let engine else { return }
+            Self.dispatch(event, to: engine)
+        }
+        let becameActive = active && !context.coordinator.wasActive
+        let dismissedSkip = context.coordinator.wasShowingSkip && !engine.showingSkip && active
+        let phaseChanged = context.coordinator.lastPhase != engine.phase && active
+        if becameActive || dismissedSkip || phaseChanged {
+            DispatchQueue.main.async { [weak view] in
+                guard let view else { return }
+                view.window?.makeFirstResponder(view)
+            }
+        }
+        context.coordinator.wasActive = active
+        context.coordinator.wasShowingSkip = engine.showingSkip
+        context.coordinator.lastPhase = engine.phase
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator {
+        var wasActive = false
         var wasShowingSkip = false
+        var lastPhase: SessionPhase?
+    }
+
+    private static func dispatch(_ event: NSEvent, to engine: SessionEngine) {
+        guard !engine.showingSkip else { return }
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if case .math = engine.phase, !engine.running {
+                engine.handleReturn()
+            }
+            return
+        }
+        switch engine.phase {
+        case .typing:
+            if event.keyCode == 51 {
+                engine.handleTypingBackspace()
+            } else if let value = event.characters, value.count == 1, let ch = value.first {
+                engine.handleTypingCharacter(ch)
+            }
+        case .math:
+            if event.keyCode == 51 {
+                engine.handleMathBackspace()
+            } else if let value = event.characters, value.count == 1, let ch = value.first {
+                engine.handleMathDigit(ch)
+            }
+        default:
+            break
+        }
     }
 
     final class KeyView: NSView {
@@ -247,100 +90,174 @@ private struct KeyboardCapture: NSViewRepresentable {
 }
 
 struct WarmupView: View {
-    @StateObject private var model: WarmupModel
+    @ObservedObject var engine: SessionEngine
+    let onPlayAgain: (() -> Void)?
 
-    init(onClose: @escaping () -> Void) {
-        _model = StateObject(wrappedValue: WarmupModel(onClose: onClose))
+    @FocusState private var triviaFieldFocused: Bool
+
+    init(engine: SessionEngine, onPlayAgain: (() -> Void)? = nil) {
+        self.engine = engine
+        self.onPlayAgain = onPlayAgain
     }
 
-    private let ink = Color(red: 23 / 255, green: 23 / 255, blue: 23 / 255)
-    private let muted = Color(red: 107 / 255, green: 107 / 255, blue: 107 / 255)
-    private let blue = Color(red: 65 / 255, green: 131 / 255, blue: 196 / 255)
-    private let paleBlue = Color(red: 200 / 255, green: 222 / 255, blue: 241 / 255)
+    private var needsKeyboardCapture: Bool {
+        switch engine.phase {
+        case .typing, .math:
+            return true
+        case .typingResult, .triviaReady, .trivia, .triviaFeedback, .summary:
+            return false
+        }
+    }
 
     var body: some View {
         ZStack {
             Color.white.ignoresSafeArea()
-            KeyboardCapture(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
+            if needsKeyboardCapture {
+                KeyboardCapture(engine: engine, active: needsKeyboardCapture)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             VStack(spacing: 0) {
                 header
-                Spacer(minLength: 30)
+                Spacer(minLength: 24)
                 content
-                Spacer(minLength: 30)
+                Spacer(minLength: 24)
                 footer
             }
             .padding(.horizontal, 48)
-            .padding(.vertical, 34)
+            .padding(.vertical, 32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .foregroundColor(ink)
-        .alert("Skip this time?", isPresented: $model.showingSkip) {
+        .foregroundColor(BrandTheme.ink)
+        .alert(skipAlertTitle, isPresented: $engine.showingSkip) {
             Button("Keep going", role: .cancel) {}
                 .keyboardShortcut(.defaultAction)
-            Button("Skip this time", role: .destructive) { model.complete() }
+            Button(skipButtonLabel, role: .destructive) { engine.confirmSkip() }
         } message: {
-            Text("You can open the warm-up again whenever you like.")
+            Text(skipAlertMessage)
+        }
+        .onChange(of: engine.phase) { newPhase in
+            if case .trivia = newPhase {
+                DispatchQueue.main.async { triviaFieldFocused = true }
+            }
+        }
+    }
+
+    private var skipAlertTitle: String {
+        engine.mode.isWarmup ? "Skip this time?" : "Leave this game?"
+    }
+
+    private var skipButtonLabel: String {
+        engine.mode.isWarmup ? "Skip this time" : "Leave game"
+    }
+
+    private var skipAlertMessage: String {
+        switch SessionRules.skipOutcome(for: engine.mode.launchMode) {
+        case .closeApp:
+            return "Any finished rounds are already saved. You can open Brain Warmup again whenever you like."
+        case .returnToHub:
+            return "Any finished rounds are already saved. You can start again from the hub anytime."
         }
     }
 
     private var header: some View {
-        HStack(alignment: .top) {
+        HStack(alignment: .center) {
             Text(title)
                 .font(.system(size: 13, weight: .medium, design: .monospaced))
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 3) {
-                ForEach(0..<3) { index in
-                    Rectangle().fill(progressColor(index))
+
+            HStack(spacing: 4) {
+                ForEach(0..<engine.totalProgressSteps, id: \.self) { index in
+                    Rectangle()
+                        .fill(progressColor(index))
                         .frame(width: 9, height: 9)
                 }
             }
             .frame(maxWidth: .infinity)
+
             HStack(spacing: 16) {
-                if case .math = model.phase {
-                    Text("\(model.mathScore) correct").foregroundColor(muted)
+                if case .typing = engine.phase, engine.running {
+                    Text("\(engine.liveWPM) WPM")
+                        .foregroundColor(BrandTheme.ink)
+                        .monospacedDigit()
+                    Text("\(engine.liveAccuracy)%")
+                        .foregroundColor(BrandTheme.muted)
+                        .monospacedDigit()
                 }
-                if case .summary = model.phase {
-                    EmptyView()
-                } else {
-                    Text(timeString(model.remaining)).foregroundColor(blue)
+                if case .math = engine.phase {
+                    Text("\(engine.mathScore) correct")
+                        .foregroundColor(BrandTheme.muted)
+                        .monospacedDigit()
+                }
+                if case .trivia(let index) = engine.phase {
+                    Text("\(index + 1)/\(engine.triviaPrompts.count)")
+                        .foregroundColor(BrandTheme.muted)
+                        .monospacedDigit()
+                }
+                if showClock {
+                    Text(timeString(engine.remaining))
+                        .foregroundColor(BrandTheme.blue)
                         .monospacedDigit()
                 }
             }
             .font(.system(size: 13, design: .monospaced))
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .accessibilityElement(children: .combine)
     }
 
-    private var title: String {
-        switch model.phase {
-        case .typing(let index): return "TYPING · \(index + 1) OF 2"
-        case .math: return "MENTAL MATH"
-        case .summary: return "COMPLETE"
+    private var showClock: Bool {
+        switch engine.phase {
+        case .typing, .math, .trivia:
+            return true
+        case .typingResult, .triviaReady, .triviaFeedback, .summary:
+            return false
         }
     }
 
-    private var progress: Int {
-        switch model.phase {
-        case .typing(let index): return index
-        case .math: return 2
-        case .summary: return 3
+    private var title: String {
+        switch engine.phase {
+        case .typing(let slot):
+            return engine.mode.isWarmup ? "TYPING · \(slot + 1) OF 2" : "TYPING"
+        case .typingResult(let slot, _):
+            return engine.mode.isWarmup ? "TYPING \(slot + 1) RESULT" : "TYPING RESULT"
+        case .math:
+            return "MENTAL MATH"
+        case .triviaReady:
+            return "TRIVIA · READY"
+        case .trivia(let index):
+            return "TRIVIA · \(index + 1) OF \(engine.triviaPrompts.count)"
+        case .triviaFeedback:
+            return "TRIVIA"
+        case .summary:
+            return engine.mode.isWarmup ? "WARM-UP COMPLETE" : "ROUND COMPLETE"
         }
     }
 
     private func progressColor(_ index: Int) -> Color {
-        if index < progress { return paleBlue }
-        if index == progress { return blue }
-        return Color(red: 238 / 255, green: 238 / 255, blue: 238 / 255)
+        if !engine.mode.isWarmup {
+            if case .summary = engine.phase { return BrandTheme.paleBlue }
+            return BrandTheme.blue
+        }
+        let current = engine.progressIndex
+        if index < current { return BrandTheme.paleBlue }
+        if index == current { return BrandTheme.blue }
+        return BrandTheme.emptySquare
     }
 
     @ViewBuilder
     private var content: some View {
-        switch model.phase {
+        switch engine.phase {
         case .typing:
             typingContent
+        case .typingResult(let slot, let metrics):
+            typingResultContent(slot: slot, metrics: metrics)
         case .math:
             mathContent
+        case .triviaReady:
+            triviaReadyContent
+        case .trivia:
+            triviaActiveContent
+        case .triviaFeedback(let item, let nextIndex):
+            triviaFeedbackContent(item: item, nextIndex: nextIndex)
         case .summary:
             summaryContent
         }
@@ -348,9 +265,18 @@ struct WarmupView: View {
 
     private var typingContent: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text(model.running ? " " : "Start typing when you’re ready")
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundColor(muted)
+            HStack {
+                Text(engine.running ? "Keep going — Backspace fixes mistakes" : "Start typing when you’re ready")
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+                Spacer()
+                if engine.running {
+                    Text("\(engine.liveWPM) WPM live")
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundColor(BrandTheme.blue)
+                        .monospacedDigit()
+                }
+            }
             promptText
                 .font(.system(size: 27, design: .monospaced))
                 .lineSpacing(12)
@@ -361,9 +287,8 @@ struct WarmupView: View {
     }
 
     private var promptText: Text {
-        let all = model.prompt
-        let position = model.typingCharacters.count
-        // Keep the current word on screen for fast typists.
+        let all = engine.promptCharacters
+        let position = engine.typingCharacters.count
         let start: Int = {
             guard position > 100 else { return 0 }
             var index = max(0, position - 50)
@@ -378,77 +303,324 @@ struct WarmupView: View {
             let character = all[index]
             var letter = AttributedString(String(character))
             if index < position {
-                let correct = model.typingCharacters[index] == character
-                letter.foregroundColor = correct ? ink : .red
+                let correct = engine.typingCharacters[index] == character
+                letter.foregroundColor = correct ? BrandTheme.ink : BrandTheme.error
             } else if index == position {
-                letter.foregroundColor = blue
-                letter.backgroundColor = paleBlue
+                letter.foregroundColor = BrandTheme.blue
+                letter.backgroundColor = BrandTheme.paleBlue
             } else {
-                letter.foregroundColor = muted
+                letter.foregroundColor = BrandTheme.muted
             }
             output.append(letter)
         }
         return Text(output)
     }
 
+    private func typingResultContent(slot: Int, metrics: TypingMetrics) -> some View {
+        VStack(spacing: 28) {
+            Text(engine.mode.isWarmup ? "Typing round \(slot + 1) finished" : "Typing round finished")
+                .font(.system(size: 24, weight: .semibold))
+            HStack(spacing: 48) {
+                VStack(spacing: 6) {
+                    Text("\(metrics.wordsPerMinute)")
+                        .font(.system(size: 64, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundColor(BrandTheme.blue)
+                    Text("WPM")
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundColor(BrandTheme.muted)
+                }
+                VStack(spacing: 6) {
+                    Text("\(metrics.accuracy)%")
+                        .font(.system(size: 64, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundColor(BrandTheme.ink)
+                    Text("ACCURACY")
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundColor(BrandTheme.muted)
+                }
+            }
+            if engine.mode.isWarmup {
+                Button("Continue") { engine.continueAfterTypingResult() }
+                    .buttonStyle(PrimaryActionButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                Text("Press Return to continue — next timer waits for your first keystroke")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+            } else {
+                HStack(spacing: 12) {
+                    if let onPlayAgain {
+                        Button("Play again") { onPlayAgain() }
+                            .buttonStyle(PrimaryActionButtonStyle())
+                    }
+                    Button("Back to Hub") { engine.backToHub() }
+                        .buttonStyle(SecondaryActionButtonStyle())
+                }
+            }
+        }
+    }
+
     private var mathContent: some View {
         VStack(spacing: 28) {
             HStack(spacing: 20) {
-                Text(model.problem.expression + " =")
+                Text(engine.problem.expression + " =")
                     .font(.system(size: 64, weight: .medium))
                     .monospacedDigit()
-                Text(model.answer.isEmpty ? " " : model.answer)
+                Text(engine.answer.isEmpty ? " " : engine.answer)
                     .font(.system(size: 55, weight: .medium))
                     .monospacedDigit()
                     .frame(minWidth: 130, minHeight: 94)
                     .overlay(
                         RoundedRectangle(cornerRadius: 5)
-                            .stroke(paleBlue, lineWidth: 1)
+                            .stroke(BrandTheme.paleBlue, lineWidth: 1)
                     )
                     .overlay(alignment: .bottom) {
-                        Rectangle().fill(blue).frame(height: 2)
+                        Rectangle().fill(BrandTheme.blue).frame(height: 2)
                     }
             }
-            Text(model.running ? " " : "Press Return to begin")
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundColor(muted)
+            if engine.running {
+                Text("Correct answers advance automatically")
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+            } else {
+                Button("Start math") { engine.startMathIfReady() }
+                    .buttonStyle(PrimaryActionButtonStyle())
+                Text("Or press Return to begin")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+            }
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    private var triviaReadyContent: some View {
+        VStack(spacing: 22) {
+            Text("Original Rarity Trivia")
+                .font(.system(size: 30, weight: .semibold))
+            Text("\(engine.triviaPrompts.count) prompts · \(engine.durations.triviaPerPrompt)s each · rarer valid answers score higher")
+                .font(.system(size: 14, design: .monospaced))
+                .foregroundColor(BrandTheme.muted)
+            Button("Start trivia") { engine.startTrivia() }
+                .buttonStyle(PrimaryActionButtonStyle())
+                .keyboardShortcut(.defaultAction)
+            Text("Or press Return to start")
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundColor(BrandTheme.muted)
+        }
+    }
+
+    @ViewBuilder
+    private var triviaActiveContent: some View {
+        if let prompt = engine.currentTriviaPrompt {
+            VStack(spacing: 24) {
+                Text(prompt.category.uppercased())
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(BrandTheme.blue)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(BrandTheme.paleBlue.opacity(0.45))
+                    .cornerRadius(4)
+
+                Text(prompt.prompt)
+                    .font(.system(size: 28, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 700)
+
+                HStack(spacing: 12) {
+                    TextField("Type your answer…", text: $engine.triviaInput)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 20, design: .monospaced))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: 420)
+                        .background(Color.white)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(BrandTheme.paleBlue, lineWidth: 1.5)
+                        )
+                        .overlay(alignment: .bottom) {
+                            Rectangle().fill(BrandTheme.blue).frame(height: 2)
+                        }
+                        .focused($triviaFieldFocused)
+                        .onSubmit {
+                            engine.submitTriviaAnswer()
+                        }
+
+                    Button("Submit") { engine.submitTriviaAnswer() }
+                        .buttonStyle(PrimaryActionButtonStyle())
+                }
+                Text("Press Return to submit · fixed rarity score (1–100)")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+            }
+        }
+    }
+
+    private func triviaFeedbackContent(item: TriviaRoundResultItem, nextIndex: Int?) -> some View {
+        VStack(spacing: 20) {
+            if let canonical = item.matchedCanonical {
+                Text("ACCEPTED")
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundColor(BrandTheme.success)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(BrandTheme.successSoft)
+                    .cornerRadius(4)
+                Text(canonical)
+                    .font(.system(size: 34, weight: .semibold))
+                Text("+\(item.rarity) rarity points")
+                    .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                    .foregroundColor(BrandTheme.blue)
+            } else {
+                Text(item.timedOut ? "TIME UP" : "NOT MATCHED")
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundColor(BrandTheme.error)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(BrandTheme.errorSoft)
+                    .cornerRadius(4)
+                Text(item.submitted.isEmpty ? "No answer submitted" : "“\(item.submitted)”")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundColor(BrandTheme.ink)
+                Text("+0 points")
+                    .font(.system(size: 16, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+            }
+            if !item.examples.isEmpty {
+                Text("Rare picks: \(item.examples.joined(separator: " · "))")
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+            }
+            Button(nextIndex == nil ? "See results" : "Next prompt") {
+                engine.continueAfterTriviaFeedback()
+            }
+            .buttonStyle(PrimaryActionButtonStyle())
+            .keyboardShortcut(.defaultAction)
+        }
     }
 
     private var summaryContent: some View {
-        VStack(alignment: .leading, spacing: 25) {
-            Text("Warm-up complete")
-                .font(.system(size: 34, weight: .semibold))
-            ForEach(Array(model.results.enumerated()), id: \.offset) { index, result in
-                HStack {
-                    Text("Typing \(index + 1)")
-                    Spacer()
-                    Text("\(result.wordsPerMinute) WPM")
-                    Text("\(result.accuracy)% accuracy").foregroundColor(muted)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text(engine.mode.isWarmup ? "Warm-up complete" : "Round complete")
+                    .font(.system(size: 32, weight: .semibold))
+
+                VStack(spacing: 12) {
+                    ForEach(Array(engine.typingResults.enumerated()), id: \.offset) { index, result in
+                        summaryRow(
+                            label: engine.mode.isWarmup ? "Typing \(index + 1)" : "Typing",
+                            primary: "\(result.wordsPerMinute) WPM",
+                            secondary: "\(result.accuracy)% accuracy"
+                        )
+                    }
+                    if let math = engine.lastMathSummary {
+                        summaryRow(
+                            label: "Mental math",
+                            primary: "\(math.score) correct",
+                            secondary: math.averageResponseTimeMs.map { String(format: "%.1fs avg", Double($0) / 1000.0) } ?? ""
+                        )
+                    }
+                    if let trivia = engine.lastTriviaSummary {
+                        summaryRow(
+                            label: "Trivia",
+                            primary: "\(trivia.totalScore) pts",
+                            secondary: "\(trivia.acceptedCount)/\(trivia.items.count) matched"
+                        )
+                    }
                 }
+
+                if let trivia = engine.lastTriviaSummary, !trivia.items.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("TRIVIA BREAKDOWN")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundColor(BrandTheme.muted)
+                        ForEach(trivia.items) { item in
+                            HStack(spacing: 12) {
+                                Text(item.matchedCanonical ?? (item.timedOut ? "Timed out" : "Missed"))
+                                    .font(.system(size: 13, weight: .medium, design: .monospaced))
+                                    .foregroundColor(item.matchedCanonical == nil ? BrandTheme.muted : BrandTheme.ink)
+                                    .frame(width: 170, alignment: .leading)
+                                Text(item.prompt)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(BrandTheme.muted)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("+\(item.rarity)")
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(item.rarity > 0 ? BrandTheme.blue : BrandTheme.muted)
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .background(BrandTheme.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(BrandTheme.border, lineWidth: 1)
+                    )
+                    .cornerRadius(8)
+                }
+
+                HStack(spacing: 12) {
+                    Button("Back to Hub") { engine.backToHub() }
+                        .buttonStyle(PrimaryActionButtonStyle())
+                    if !engine.mode.isWarmup, let onPlayAgain {
+                        Button("Play again") { onPlayAgain() }
+                            .buttonStyle(SecondaryActionButtonStyle())
+                    }
+                    Button("Close") { engine.closeApp() }
+                        .buttonStyle(SecondaryActionButtonStyle())
+                }
+                .padding(.top, 6)
             }
-            HStack {
-                Text("Mental math")
-                Spacer()
-                Text("\(model.mathScore) correct")
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func summaryRow(label: String, primary: String, secondary: String) -> some View {
+        HStack {
+            Text(label)
+                .foregroundColor(BrandTheme.ink)
+            Spacer()
+            Text(primary)
+                .fontWeight(.semibold)
+                .foregroundColor(BrandTheme.blue)
+            if !secondary.isEmpty {
+                Text(secondary)
+                    .foregroundColor(BrandTheme.muted)
             }
         }
-        .font(.system(size: 17, design: .monospaced))
-        .frame(maxWidth: 550)
+        .font(.system(size: 16, design: .monospaced))
+        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .background(BrandTheme.surface)
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(BrandTheme.border, lineWidth: 1)
+        )
+        .cornerRadius(6)
     }
 
     private var footer: some View {
         HStack {
-            Spacer()
-            if case .summary = model.phase {
-                Text("Closing shortly").foregroundColor(muted)
+            if case .summary = engine.phase {
+                Text("Saved to history on this Mac")
                     .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
             } else {
-                Button("Skip this time") { model.showingSkip = true }
-                    .buttonStyle(.plain)
+                Text(engine.mode.isWarmup ? "Every finished round is saved automatically" : "Individual play")
                     .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(muted)
+                    .foregroundColor(BrandTheme.muted)
+            }
+            Spacer()
+            if case .summary = engine.phase {
+                EmptyView()
+            } else {
+                Button(engine.mode.isWarmup ? "Skip this time" : "Back to Hub") {
+                    engine.showingSkip = true
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundColor(BrandTheme.muted)
             }
         }
     }

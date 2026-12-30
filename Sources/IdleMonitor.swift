@@ -79,9 +79,21 @@ final class IdleMonitor: NSObject {
         }
         sawLongIdle = false
         launchPending = true
+        let alreadyRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.minhle.brainwarmup").isEmpty
+        if alreadyRunning {
+            DistributedNotificationCenter.default().postNotificationName(
+                Notification.Name(SessionRules.autoWarmupNotification),
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+        }
         let appURL = Bundle.main.bundleURL
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
+        if !alreadyRunning {
+            configuration.arguments = [SessionRules.autoWarmupArgument]
+        }
         NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { [weak self] _, error in
             DispatchQueue.main.async {
                 self?.launchPending = false

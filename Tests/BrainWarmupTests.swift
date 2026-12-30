@@ -1,0 +1,340 @@
+import Foundation
+
+private struct SeededRNG: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        return state
+    }
+}
+
+private final class TestClock {
+    var now: Date
+    init(_ start: Date = Date(timeIntervalSince1970: 1_800_000_000)) {
+        self.now = start
+    }
+    func advance(_ seconds: TimeInterval) {
+        now = now.addingTimeInterval(seconds)
+    }
+}
+
+private func expect(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #file, line: UInt = #line) {
+    if !condition() {
+        fputs("FAIL [\(file):\(line)]: \(message)\n", stderr)
+        exit(1)
+    }
+}
+
+@main
+enum BrainWarmupTests {
+    static func main() {
+        testIdleEvaluation()
+        testTypingMetricsAndPrompts()
+        testMathProblems()
+        testTriviaBankAndAliases()
+        testTriviaSelectorAvoidsRecentRepeats()
+        testLaunchAndSkipRules()
+        testFullWarmupTransitionsAndHistory()
+        testSkipSavesCompletedRoundsWithoutFullWarmup()
+        testIndividualPlayAndHistoryFilters()
+        testHistoryCorruptRecovery()
+        print("All Brain Warmup tests passed.")
+    }
+
+    static func makeTempHistoryURL() -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brain-warmup-tests-\(UUID().uuidString)", isDirectory: true)
+        return dir.appendingPathComponent("history.json")
+    }
+
+    static func cleanupTempHistory(_ url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    static func testIdleEvaluation() {
+        let eightHours: TimeInterval = 28_800
+        expect(IdleEvaluation.reachedThreshold(previousIdle: 0, currentIdle: 28_800, elapsed: 1, threshold: eightHours), "starts after long idle")
+        expect(IdleEvaluation.reachedThreshold(previousIdle: 28_799.5, currentIdle: 0.4, elapsed: 1, threshold: eightHours), "input right after threshold")
+        expect(!IdleEvaluation.reachedThreshold(previousIdle: 28_799.5, currentIdle: 0.8, elapsed: 1, threshold: eightHours), "input before threshold")
+        expect(!IdleEvaluation.reachedThreshold(previousIdle: 28_799, currentIdle: 28_799.8, elapsed: 1, threshold: eightHours), "approaching without input")
+        expect(IdleEvaluation.reachedThreshold(previousIdle: 50, currentIdle: 0.5, elapsed: 29_000, threshold: eightHours), "sleep followed by input")
+        expect(IdleEvaluation.reachedThreshold(previousIdle: 0.1, currentIdle: 0.5, elapsed: 28_801, threshold: eightHours), "wake input exceeds pre-sleep idle")
+        expect(!IdleEvaluation.reachedThreshold(previousIdle: 0.1, currentIdle: 1.1, elapsed: 1, threshold: eightHours), "idle progressed without input")
+        expect(!IdleEvaluation.reachedThreshold(previousIdle: 20, currentIdle: 0.5, elapsed: 2, threshold: eightHours), "short break")
+        expect(!IdleEvaluation.observedInput(previousIdle: 0.1, currentIdle: 0.1, previousCounts: [1, 2], currentCounts: [1, 2]), "unchanged counts/idle")
+        expect(!IdleEvaluation.observedInput(previousIdle: 0.1, currentIdle: 0.5, previousCounts: [1, 2], currentCounts: [1, 2]), "rising idle, same counts")
+        expect(IdleEvaluation.observedInput(previousIdle: 0.1, currentIdle: 0.5, previousCounts: [1, 2], currentCounts: [2, 2]), "event count changed")
+        expect(IdleEvaluation.observedInput(previousIdle: 0.5, currentIdle: 0.1, previousCounts: [1, 2], currentCounts: [1, 2]), "idle dropped")
+        expect(!IdleEvaluation.observedInput(previousIdle: 3, currentIdle: 3.1, previousCounts: [1], currentCounts: [2]), "stale idle >= 3")
+    }
+
+    static func testTypingMetricsAndPrompts() {
+        expect(TypingMetrics.computeFinalWPM(correctChars: 75, durationSeconds: 15) == 60, "75 chars in 15s is 60 WPM")
+        expect(TypingMetrics.computeFinalWPM(correctChars: 0, durationSeconds: 15) == 0, "0 chars is 0 WPM")
+        expect(TypingMetrics.computeWPM(correctChars: 5, elapsedSeconds: 0.1) == 120, "floor prevents early WPM spike")
+        expect(TypingMetrics.computeAccuracy(correctAttempts: 18, attempts: 20) == 90, "18/20 is 90%")
+        expect(TypingMetrics.computeAccuracy(correctAttempts: 0, attempts: 0) == 0, "0 attempts is 0%")
+
+        var rng = SeededRNG(state: 42)
+        let words = TypingPromptGenerator.makeWords(count: 60, using: &rng)
+        expect(words.count == 60, "generates requested word count")
+        for i in 1..<words.count {
+            expect(words[i] != words[i - 1], "avoids immediate duplicate word")
+        }
+    }
+
+    static func testMathProblems() {
+        var rng = SeededRNG(state: 7)
+        for op in MathOperation.allCases {
+            let p = ArithmeticProblem.make(operation: op, using: &rng)
+            expect(p.operation == op, "respects requested operation")
+            expect(p.answer > 0, "positive integer answer")
+            expect(p.expression.contains(op.symbol), "expression contains symbol \(op.symbol)")
+        }
+    }
+
+    static func testTriviaBankAndAliases() {
+        expect(TriviaBank.all.count >= 25, "trivia bank has enough variety (\(TriviaBank.all.count))")
+        var ids = Set<String>()
+        for prompt in TriviaBank.all {
+            expect(!ids.contains(prompt.id), "duplicate trivia id \(prompt.id)")
+            ids.insert(prompt.id)
+            expect(!prompt.answers.isEmpty, "prompt \(prompt.id) has answers")
+            for ans in prompt.answers {
+                expect(!ans.canonical.isEmpty, "empty canonical in \(prompt.id)")
+                expect((1...100).contains(ans.rarity), "rarity out of bounds in \(prompt.id): \(ans.canonical)")
+            }
+        }
+
+        let geo = TriviaBank.all.first { $0.id == "geo-landlocked-sa" }!
+        let m1 = geo.evaluate(input: "  czech republic! ")
+        expect(m1.accepted && m1.canonical == "Czechia" && m1.rarity == 35, "alias Czech Republic maps to Czechia")
+
+        let cheese = TriviaBank.all.first { $0.id == "food-soft-cheese" }!
+        let m2 = cheese.evaluate(input: "gruyere")
+        expect(m2.accepted && m2.canonical == "Gruyère" && m2.rarity == 48, "diacritic folding matches Gruyère")
+
+        let shakespeare = TriviaBank.all.first { $0.id == "lit-shakespeare" }!
+        let m3 = shakespeare.evaluate(input: "Tempest")
+        expect(m3.accepted && m3.canonical == "The Tempest", "leading article normalization matches The Tempest")
+
+        let miss = geo.evaluate(input: "Atlantis")
+        expect(!miss.accepted && miss.canonical == nil && miss.rarity == 0, "unknown answer rejected")
+    }
+
+    static func testTriviaSelectorAvoidsRecentRepeats() {
+        let miniBank = (0..<10).map { i in
+            TriviaPrompt(
+                id: "p\(i)",
+                category: "Test",
+                prompt: "Prompt \(i)",
+                answers: [TriviaAnswer(canonical: "Answer", aliases: [], rarity: 50)]
+            )
+        }
+        var rng = SeededRNG(state: 99)
+        let firstRun = TriviaSelector.select(from: miniBank, count: 7, recentIds: [], using: &rng)
+        expect(firstRun.count == 7, "picks 7 prompts")
+        expect(Set(firstRun.map(\.id)).count == 7, "all 7 prompts distinct")
+
+        let recent = firstRun.map(\.id)
+        let secondRun = TriviaSelector.select(from: miniBank, count: 7, recentIds: recent, using: &rng)
+        expect(secondRun.count == 7, "still picks 7 prompts when bank partially exhausted")
+        expect(Set(secondRun.map(\.id)).count == 7, "still distinct on refill")
+        let remainingFresh = Set(miniBank.map(\.id)).subtracting(recent)
+        expect(remainingFresh.isSubset(of: Set(secondRun.map(\.id))), "prioritizes unplayed prompts before repeating")
+    }
+
+    static func testLaunchAndSkipRules() {
+        expect(SessionRules.launchMode(from: ["BrainWarmup"]) == .manual, "manual launch default")
+        expect(SessionRules.launchMode(from: ["BrainWarmup", "--auto-warmup"]) == .idleTrigger, "auto-warmup argument parsed")
+        expect(SessionRules.skipOutcome(for: .manual) == .returnToHub, "manual skip returns to hub")
+        expect(SessionRules.skipOutcome(for: .idleTrigger) == .closeApp, "idle trigger skip closes app")
+    }
+
+    static func testFullWarmupTransitionsAndHistory() {
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        let store = HistoryStore(fileURL: url)
+        let clock = TestClock()
+        var returnedToHub = 0
+        var closedApp = 0
+
+        let engine = SessionEngine(
+            mode: .warmup(launchMode: .idleTrigger),
+            store: store,
+            nowProvider: { clock.now },
+            useTimer: false,
+            onReturnToHub: { returnedToHub += 1 },
+            onCloseApp: { closedApp += 1 }
+        )
+
+        expect(engine.phase == .typing(slot: 0), "warmup starts at typing 1")
+        expect(!engine.running, "typing 1 timer stopped before keystroke")
+
+        // Type first 10 exact characters of typing 1.
+        let p1 = engine.promptCharacters
+        for ch in p1.prefix(10) {
+            engine.handleTypingCharacter(ch)
+            clock.advance(0.5)
+        }
+        expect(engine.running, "typing 1 started on first keystroke")
+        expect(engine.liveWPM > 0, "live WPM updated during typing")
+        engine.forceFinishRoundForTesting()
+
+        guard case .typingResult(let slot0, let m0) = engine.phase else {
+            expect(false, "expected typingResult for slot 0")
+            return
+        }
+        expect(slot0 == 0 && m0.correctChars == 10 && m0.accuracy == 100, "typing 1 metrics saved and displayed")
+        expect(store.data.rounds.count == 1, "typing 1 persisted immediately")
+
+        // Return activates Continue.
+        engine.handleReturn()
+        expect(engine.phase == .typing(slot: 1), "moves to typing 2 after Continue")
+        expect(!engine.running, "typing 2 waits for input")
+
+        // Complete typing 2.
+        for ch in engine.promptCharacters.prefix(5) {
+            engine.handleTypingCharacter(ch)
+            clock.advance(0.5)
+        }
+        engine.forceFinishRoundForTesting()
+        guard case .typingResult(let slot1, _) = engine.phase, slot1 == 1 else {
+            expect(false, "expected typingResult for slot 1")
+            return
+        }
+        expect(store.data.rounds.count == 2, "typing 2 persisted immediately")
+
+        engine.continueAfterTypingResult()
+        expect(engine.phase == .math && !engine.running, "math waits for Return")
+        engine.handleReturn()
+        expect(engine.running, "math started on Return")
+
+        // Solve 1 math problem via digits.
+        let targetAnswer = String(engine.problem.answer)
+        clock.advance(2.4)
+        for ch in targetAnswer {
+            engine.handleMathDigit(ch)
+        }
+        expect(engine.mathScore == 1, "math auto-advances on correct answer")
+        expect(engine.mathAttempts.count == 1 && engine.mathAttempts[0].responseTimeMs == 2400, "math records response time")
+        engine.forceFinishRoundForTesting()
+
+        expect(engine.phase == .triviaReady, "advances to trivia after math")
+        expect(store.data.rounds.count == 3, "math persisted immediately")
+        expect(store.data.completedWarmups.isEmpty, "full warmup not counted before trivia")
+
+        engine.startTrivia()
+        for idx in 0..<SessionRules.triviaPromptsPerRound {
+            guard case .trivia(let currentIdx) = engine.phase, currentIdx == idx else {
+                expect(false, "expected trivia prompt \(idx)")
+                return
+            }
+            let prompt = engine.triviaPrompts[idx]
+            engine.triviaInput = prompt.answers.first!.canonical
+            clock.advance(1.5)
+            engine.submitTriviaAnswer()
+            guard case .triviaFeedback(let item, _) = engine.phase else {
+                expect(false, "expected triviaFeedback after submit")
+                return
+            }
+            expect(item.matchedCanonical == prompt.answers.first!.canonical, "trivia feedback matches canonical")
+            engine.continueAfterTriviaFeedback()
+        }
+
+        expect(engine.phase == .summary, "reaches summary after trivia")
+        expect(store.data.rounds.count == 4, "all 4 rounds persisted")
+        expect(store.data.completedWarmups.count == 1, "full warmup counted once all 4 rounds finish")
+        expect(store.data.recentTriviaPromptIds.count == 7, "recent trivia ids updated")
+
+        // Reload from disk to verify persistence.
+        let reloaded = HistoryStore(fileURL: url)
+        expect(reloaded.data.rounds.count == 4 && reloaded.data.completedWarmups.count == 1, "reloaded history matches")
+
+        // Results Back to Hub and no auto-close.
+        expect(closedApp == 0 && returnedToHub == 0, "summary does not auto-close")
+        engine.backToHub()
+        expect(returnedToHub == 1, "Back to Hub triggers callback")
+    }
+
+    static func testSkipSavesCompletedRoundsWithoutFullWarmup() {
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        let store = HistoryStore(fileURL: url)
+        var returnedToHub = 0
+        var closedApp = 0
+
+        let manualEngine = SessionEngine(
+            mode: .warmup(launchMode: .manual),
+            store: store,
+            useTimer: false,
+            onReturnToHub: { returnedToHub += 1 },
+            onCloseApp: { closedApp += 1 }
+        )
+        for ch in manualEngine.promptCharacters.prefix(5) {
+            manualEngine.handleTypingCharacter(ch)
+        }
+        manualEngine.forceFinishRoundForTesting()
+        manualEngine.continueAfterTypingResult()
+        for ch in manualEngine.promptCharacters.prefix(5) {
+            manualEngine.handleTypingCharacter(ch)
+        }
+        manualEngine.forceFinishRoundForTesting()
+        manualEngine.continueAfterTypingResult()
+        // Skip during math.
+        manualEngine.confirmSkip()
+        expect(returnedToHub == 1 && closedApp == 0, "manual skip returns to hub")
+        expect(store.data.rounds.count == 2, "finished typing rounds kept after skip")
+        expect(store.data.completedWarmups.isEmpty, "skipped warmup is not counted as complete")
+
+        // Idle trigger skip closes app.
+        let autoEngine = SessionEngine(
+            mode: .warmup(launchMode: .idleTrigger),
+            store: store,
+            useTimer: false,
+            onReturnToHub: { returnedToHub += 1 },
+            onCloseApp: { closedApp += 1 }
+        )
+        autoEngine.confirmSkip()
+        expect(closedApp == 1, "idle trigger skip closes app")
+    }
+
+    static func testIndividualPlayAndHistoryFilters() {
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        let store = HistoryStore(fileURL: url)
+        let now = Date()
+        let old = Calendar.current.date(byAdding: .day, value: -45, to: now)!
+
+        let engine = SessionEngine(mode: .individual(.typing), store: store, nowProvider: { now }, useTimer: false)
+        for ch in engine.promptCharacters.prefix(5) {
+            engine.handleTypingCharacter(ch)
+        }
+        engine.forceFinishRoundForTesting()
+        expect(store.data.rounds.count == 1 && store.data.rounds[0].origin == .individual, "individual round tagged")
+        expect(store.data.completedWarmups.isEmpty, "individual play does not count as full warmup")
+
+        store.recordRound(
+            RoundRecord.mathRecord(
+                timestamp: old,
+                origin: .warmup,
+                warmupSessionId: UUID(),
+                summary: MathRoundSummary(score: 10, durationSeconds: 120, attempts: [])
+            )
+        )
+
+        expect(store.filteredRounds(range: .month, origin: .all, now: now).count == 1, "30-day default excludes 45-day round")
+        expect(store.filteredRounds(range: .quarter, origin: .all, now: now).count == 2, "90-day includes both")
+        expect(store.filteredRounds(range: .all, origin: .warmup, now: now).count == 1, "warmup filter matches warmup only")
+        expect(store.filteredRounds(range: .all, origin: .individual, now: now).count == 1, "individual filter matches individual only")
+    }
+
+    static func testHistoryCorruptRecovery() {
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("not valid json".utf8).write(to: url)
+        let store = HistoryStore(fileURL: url)
+        expect(store.data.rounds.isEmpty && store.data.completedWarmups.isEmpty, "corrupt file recovers to empty store")
+    }
+}

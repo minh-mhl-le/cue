@@ -1,0 +1,515 @@
+import Combine
+import Foundation
+
+enum SessionMode: Equatable {
+    case warmup(launchMode: LaunchMode)
+    case individual(RoundKind)
+
+    var origin: SessionOrigin {
+        switch self {
+        case .warmup: return .warmup
+        case .individual: return .individual
+        }
+    }
+
+    var isWarmup: Bool {
+        if case .warmup = self { return true }
+        return false
+    }
+
+    var launchMode: LaunchMode {
+        switch self {
+        case .warmup(let mode): return mode
+        case .individual: return .manual
+        }
+    }
+}
+
+enum SessionPhase: Equatable {
+    case typing(slot: Int)
+    case typingResult(slot: Int, metrics: TypingMetrics)
+    case math
+    case triviaReady
+    case trivia(index: Int)
+    case triviaFeedback(item: TriviaRoundResultItem, nextIndex: Int?)
+    case summary
+}
+
+final class SessionEngine: ObservableObject {
+    @Published private(set) var phase: SessionPhase
+    @Published private(set) var typingCharacters: [Character] = []
+    @Published private(set) var typingWords: [String] = []
+    @Published private(set) var remaining: Int
+    @Published private(set) var running = false
+    @Published private(set) var liveWPM = 0
+    @Published private(set) var liveAccuracy = 100
+
+    @Published private(set) var problem: ArithmeticProblem
+    @Published private(set) var answer = ""
+    @Published private(set) var mathScore = 0
+    @Published private(set) var mathAttempts: [MathAttemptRecord] = []
+
+    @Published private(set) var triviaPrompts: [TriviaPrompt] = []
+    @Published var triviaInput = ""
+    @Published private(set) var triviaItems: [TriviaRoundResultItem] = []
+
+    @Published private(set) var typingResults: [TypingMetrics] = []
+    @Published private(set) var lastMathSummary: MathRoundSummary?
+    @Published private(set) var lastTriviaSummary: TriviaRoundSummary?
+    @Published var showingSkip = false
+
+    let mode: SessionMode
+    let sessionId: UUID
+    let durations: RoundDurations
+
+    private let store: HistoryStore
+    private let bank: [TriviaPrompt]
+    private let nowProvider: () -> Date
+    private let onReturnToHub: () -> Void
+    private let onCloseApp: () -> Void
+
+    private var deadline: Date?
+    private var roundStartedAt: Date?
+    private var problemShownAt: Date?
+    private var triviaPromptStartedAt: Date?
+    private var timer: Timer?
+    private var attempts = 0
+    private var correctAttempts = 0
+    private var ended = false
+
+    init(
+        mode: SessionMode,
+        store: HistoryStore,
+        durations: RoundDurations = .standard,
+        bank: [TriviaPrompt] = TriviaBank.all,
+        nowProvider: @escaping () -> Date = { Date() },
+        useTimer: Bool = true,
+        onReturnToHub: @escaping () -> Void = {},
+        onCloseApp: @escaping () -> Void = {}
+    ) {
+        self.mode = mode
+        self.sessionId = UUID()
+        self.store = store
+        self.durations = durations
+        self.bank = bank
+        self.nowProvider = nowProvider
+        self.useTimer = useTimer
+        self.onReturnToHub = onReturnToHub
+        self.onCloseApp = onCloseApp
+        self.typingWords = TypingPromptGenerator.makeWords()
+        self.problem = ArithmeticProblem.make()
+        self.triviaPrompts = TriviaSelector.select(
+            from: bank,
+            count: durations.triviaPromptCount,
+            recentIds: store.data.recentTriviaPromptIds
+        )
+
+        switch mode {
+        case .warmup:
+            self.phase = .typing(slot: 0)
+            self.remaining = durations.typing
+        case .individual(.typing):
+            self.phase = .typing(slot: 0)
+            self.remaining = durations.typing
+        case .individual(.math):
+            self.phase = .math
+            self.remaining = durations.math
+        case .individual(.trivia):
+            self.phase = .triviaReady
+            self.remaining = durations.triviaPerPrompt
+        }
+    }
+
+    private let useTimer: Bool
+
+    var promptCharacters: [Character] {
+        Array(typingWords.joined(separator: " "))
+    }
+
+    var currentTriviaPrompt: TriviaPrompt? {
+        switch phase {
+        case .trivia(let index):
+            return triviaPrompts.indices.contains(index) ? triviaPrompts[index] : nil
+        default:
+            return nil
+        }
+    }
+
+    var progressIndex: Int {
+        switch phase {
+        case .typing(let slot), .typingResult(let slot, _):
+            return slot
+        case .math:
+            return 2
+        case .triviaReady, .trivia, .triviaFeedback:
+            return 3
+        case .summary:
+            return 4
+        }
+    }
+
+    var totalProgressSteps: Int {
+        mode.isWarmup ? 4 : 1
+    }
+
+    func handleTypingCharacter(_ character: Character) {
+        guard !showingSkip, !ended, case .typing = phase else { return }
+        if checkExpired() { return }
+        guard character == " " || character.isLetter,
+              typingCharacters.count < promptCharacters.count else { return }
+        if !running {
+            startTimer(seconds: durations.typing)
+        }
+        let index = typingCharacters.count
+        attempts += 1
+        if character == promptCharacters[index] {
+            correctAttempts += 1
+        }
+        typingCharacters.append(character)
+        updateLiveTypingStats()
+    }
+
+    func handleTypingBackspace() {
+        guard !showingSkip, !ended, case .typing = phase else { return }
+        if checkExpired() { return }
+        if !typingCharacters.isEmpty {
+            typingCharacters.removeLast()
+        }
+    }
+
+    func continueAfterTypingResult() {
+        guard !showingSkip, !ended, case .typingResult(let slot, _) = phase else { return }
+        if !mode.isWarmup {
+            phase = .summary
+            return
+        }
+        if slot == 0 {
+            typingCharacters = []
+            typingWords = TypingPromptGenerator.makeWords()
+            attempts = 0
+            correctAttempts = 0
+            liveWPM = 0
+            liveAccuracy = 100
+            remaining = durations.typing
+            running = false
+            phase = .typing(slot: 1)
+        } else {
+            answer = ""
+            mathScore = 0
+            mathAttempts = []
+            problem = ArithmeticProblem.make()
+            remaining = durations.math
+            running = false
+            phase = .math
+        }
+    }
+
+    func startMathIfReady() {
+        guard !showingSkip, !ended, case .math = phase, !running else { return }
+        problemShownAt = nowProvider()
+        startTimer(seconds: durations.math)
+    }
+
+    func handleMathDigit(_ character: Character) {
+        guard !showingSkip, !ended, case .math = phase else { return }
+        if !running { return }
+        if checkExpired() { return }
+        guard character.isASCII, character.isNumber, answer.count < 6 else { return }
+        answer.append(character)
+        if Int(answer) == problem.answer {
+            let now = nowProvider()
+            let elapsedMs = max(0, Int(((problemShownAt.map { now.timeIntervalSince($0) } ?? 0) * 1000).rounded()))
+            mathAttempts.append(
+                MathAttemptRecord(
+                    operation: problem.operation,
+                    responseTimeMs: elapsedMs,
+                    expression: problem.expression,
+                    answer: problem.answer
+                )
+            )
+            mathScore += 1
+            answer = ""
+            problem = ArithmeticProblem.make()
+            problemShownAt = now
+        }
+    }
+
+    func handleMathBackspace() {
+        guard !showingSkip, !ended, case .math = phase, running else { return }
+        if checkExpired() { return }
+        if !answer.isEmpty {
+            answer.removeLast()
+        }
+    }
+
+    func startTrivia() {
+        guard !showingSkip, !ended, case .triviaReady = phase else { return }
+        guard !triviaPrompts.isEmpty else {
+            finishTriviaRound()
+            return
+        }
+        beginTriviaPrompt(index: 0)
+    }
+
+    private func beginTriviaPrompt(index: Int) {
+        triviaInput = ""
+        triviaPromptStartedAt = nowProvider()
+        phase = .trivia(index: index)
+        startTimer(seconds: durations.triviaPerPrompt)
+    }
+
+    func submitTriviaAnswer() {
+        guard !showingSkip, !ended, case .trivia(let index) = phase else { return }
+        let prompt = triviaPrompts[index]
+        let submitted = triviaInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let match = prompt.evaluate(input: submitted)
+        recordTriviaItem(
+            prompt: prompt,
+            index: index,
+            submitted: submitted,
+            match: match,
+            timedOut: false
+        )
+    }
+
+    private func recordTriviaItem(
+        prompt: TriviaPrompt,
+        index: Int,
+        submitted: String,
+        match: TriviaMatchResult,
+        timedOut: Bool
+    ) {
+        stopTimer()
+        let now = nowProvider()
+        let elapsedSeconds = triviaPromptStartedAt.map { now.timeIntervalSince($0) } ?? TimeInterval(durations.triviaPerPrompt)
+        let clampedMs = max(0, min(durations.triviaPerPrompt * 1000, Int((elapsedSeconds * 1000).rounded())))
+        let item = TriviaRoundResultItem(
+            promptId: prompt.id,
+            category: prompt.category,
+            prompt: prompt.prompt,
+            submitted: submitted,
+            matchedCanonical: match.accepted ? match.canonical : nil,
+            rarity: match.accepted ? match.rarity : 0,
+            responseTimeMs: clampedMs,
+            timedOut: timedOut,
+            examples: prompt.rarestExamples.map { $0.canonical }
+        )
+        triviaItems.append(item)
+        let next = index + 1 < triviaPrompts.count ? index + 1 : nil
+        phase = .triviaFeedback(item: item, nextIndex: next)
+    }
+
+    func continueAfterTriviaFeedback() {
+        guard !showingSkip, !ended, case .triviaFeedback(_, let nextIndex) = phase else { return }
+        if let nextIndex {
+            beginTriviaPrompt(index: nextIndex)
+        } else {
+            finishTriviaRound()
+        }
+    }
+
+    private func finishTriviaRound() {
+        stopTimer()
+        let total = triviaItems.reduce(0) { $0 + $1.rarity }
+        let summary = TriviaRoundSummary(
+            items: triviaItems,
+            totalScore: total,
+            durationPerPrompt: durations.triviaPerPrompt
+        )
+        lastTriviaSummary = summary
+        store.recordRound(
+            RoundRecord.triviaRecord(
+                timestamp: nowProvider(),
+                origin: mode.origin,
+                warmupSessionId: mode.isWarmup ? sessionId : nil,
+                summary: summary
+            )
+        )
+        if mode.isWarmup {
+            store.recordWarmupCompletion(sessionId: sessionId, completedAt: nowProvider())
+        }
+        phase = .summary
+    }
+
+    func handleReturn() {
+        guard !showingSkip, !ended else { return }
+        switch phase {
+        case .typingResult:
+            continueAfterTypingResult()
+        case .math:
+            if !running {
+                startMathIfReady()
+            }
+        case .triviaReady:
+            startTrivia()
+        case .triviaFeedback:
+            continueAfterTriviaFeedback()
+        default:
+            break
+        }
+    }
+
+    func tick(at now: Date? = nil) {
+        let current = now ?? nowProvider()
+        guard let deadline else { return }
+        let secondsLeft = deadline.timeIntervalSince(current)
+        if secondsLeft <= 0 {
+            finishCurrentTimedPhase()
+        } else {
+            remaining = Int(ceil(secondsLeft))
+            if case .typing = phase {
+                updateLiveTypingStats(at: current)
+            }
+        }
+    }
+
+    func forceFinishRoundForTesting() {
+        finishCurrentTimedPhase()
+    }
+
+    private func checkExpired() -> Bool {
+        if let deadline, nowProvider() >= deadline {
+            finishCurrentTimedPhase()
+            return true
+        }
+        return false
+    }
+
+    private func finishCurrentTimedPhase() {
+        stopTimer()
+        switch phase {
+        case .typing(let slot):
+            let correctlyTyped = zip(typingCharacters, promptCharacters).filter { $0 == $1 }.count
+            let metrics = TypingMetrics(
+                wordsPerMinute: TypingMetrics.computeFinalWPM(correctChars: correctlyTyped, durationSeconds: durations.typing),
+                accuracy: TypingMetrics.computeAccuracy(correctAttempts: correctAttempts, attempts: attempts),
+                correctChars: correctlyTyped,
+                attempts: attempts,
+                durationSeconds: durations.typing
+            )
+            typingResults.append(metrics)
+            liveWPM = metrics.wordsPerMinute
+            liveAccuracy = metrics.accuracy
+            store.recordRound(
+                RoundRecord.typingRecord(
+                    timestamp: nowProvider(),
+                    origin: mode.origin,
+                    warmupSessionId: mode.isWarmup ? sessionId : nil,
+                    slot: slot,
+                    metrics: metrics
+                )
+            )
+            phase = .typingResult(slot: slot, metrics: metrics)
+
+        case .math:
+            remaining = 0
+            let summary = MathRoundSummary(
+                score: mathScore,
+                durationSeconds: durations.math,
+                attempts: mathAttempts
+            )
+            lastMathSummary = summary
+            store.recordRound(
+                RoundRecord.mathRecord(
+                    timestamp: nowProvider(),
+                    origin: mode.origin,
+                    warmupSessionId: mode.isWarmup ? sessionId : nil,
+                    summary: summary
+                )
+            )
+            if mode.isWarmup {
+                triviaPrompts = TriviaSelector.select(
+                    from: bank,
+                    count: durations.triviaPromptCount,
+                    recentIds: store.data.recentTriviaPromptIds
+                )
+                triviaItems = []
+                triviaInput = ""
+                remaining = durations.triviaPerPrompt
+                phase = .triviaReady
+            } else {
+                phase = .summary
+            }
+
+        case .trivia(let index):
+            let prompt = triviaPrompts[index]
+            let submitted = triviaInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let match = prompt.evaluate(input: submitted)
+            recordTriviaItem(
+                prompt: prompt,
+                index: index,
+                submitted: submitted,
+                match: match,
+                timedOut: !match.accepted
+            )
+
+        default:
+            break
+        }
+    }
+
+    func confirmSkip() {
+        guard !ended else { return }
+        ended = true
+        stopTimer()
+        switch SessionRules.skipOutcome(for: mode.launchMode) {
+        case .returnToHub:
+            onReturnToHub()
+        case .closeApp:
+            onCloseApp()
+        }
+    }
+
+    func backToHub() {
+        guard !ended else { return }
+        ended = true
+        stopTimer()
+        onReturnToHub()
+    }
+
+    func closeApp() {
+        guard !ended else { return }
+        ended = true
+        stopTimer()
+        onCloseApp()
+    }
+
+    private func updateLiveTypingStats(at now: Date? = nil) {
+        let current = now ?? nowProvider()
+        guard let started = roundStartedAt else {
+            liveWPM = 0
+            liveAccuracy = 100
+            return
+        }
+        let elapsed = current.timeIntervalSince(started)
+        let correctlyTyped = zip(typingCharacters, promptCharacters).filter { $0 == $1 }.count
+        liveWPM = TypingMetrics.computeWPM(correctChars: correctlyTyped, elapsedSeconds: elapsed)
+        liveAccuracy = attempts == 0 ? 100 : TypingMetrics.computeAccuracy(correctAttempts: correctAttempts, attempts: attempts)
+    }
+
+    private func startTimer(seconds: Int) {
+        stopTimer()
+        let start = nowProvider()
+        roundStartedAt = start
+        deadline = start.addingTimeInterval(TimeInterval(seconds))
+        remaining = seconds
+        running = true
+        guard useTimer else { return }
+        let newTimer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            self?.tick()
+        }
+        timer = newTimer
+        RunLoop.main.add(newTimer, forMode: .common)
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+        deadline = nil
+        running = false
+    }
+
+    deinit {
+        timer?.invalidate()
+    }
+}

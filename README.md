@@ -1,23 +1,35 @@
 # Brain Warmup
 
-A personal macOS warm-up with two 15-second typing rounds and 120 seconds of mental math. The app shows results briefly and closes.
+A personal macOS hub for guided warm-ups, individual games, and local progress history.
+
+## What’s inside
+
+- **Hub (`Warm-up`, `Play`, `History`):** Opening the app manually lands on the hub. Returning after eight hours of inactivity opens the guided warm-up directly and brings the window forward once.
+- **Typing (2 × 15s):** First keystroke starts the clock. Live WPM and accuracy appear during typing, and each round result stays on screen until you click **Continue** or press Return.
+- **Mental math (120s):** Press Return (or click **Start math**) to begin. Correct answers advance immediately while Backspace fixes mistypes. Tracks response time per operation (`+`, `−`, `×`, `÷`).
+- **Trivia (7 × 25s, offline):** Required final warm-up round and playable standalone from **Play**. Draws seven distinct original prompts from the local bank, avoids recent repeats, accepts spelling variants via aliases, and scores with fixed rarity values (1–100).
+- **History and charts:** Saves every finished round on your Mac (`~/Library/Application Support/Brain Warmup/history.json`), including individual games and rounds completed before a skip. Counts a full warm-up only when all four rounds finish. Charts default to 30 days with filters for warm-ups and individual play.
 
 ## Install
 
-Unzip `Brain Warmup.zip`, move `Brain Warmup.app` to Applications, and open it. The first time it runs, macOS registers its background monitor. If macOS requests approval, enable Brain Warmup under System Settings > General > Login Items & Extensions.
+Unzip `build/Brain Warmup.zip`, move `Brain Warmup.app` to Applications, and open it. The first run registers the background idle monitor. If macOS requests approval, enable Brain Warmup under System Settings > General > Login Items & Extensions.
 
-The monitor opens the warm-up when input resumes after eight hours of inactivity. It remains active after the warm-up closes, and starts at login. It reads only the elapsed time since input. It does not collect keys or typing content.
+The monitor reads only elapsed time since input and never collects keys or typing content.
 
-Choose Skip this time and confirm to dismiss the current warm-up. Command-Q quits an unfinished session. You can reopen the app and start a new warm-up whenever you like. The monitor prompts you after each return from eight hours of inactivity.
+On the results screen, **Back to Hub** keeps the app open and **Close** quits it. Confirming **Skip this time** returns to the Hub when opened manually or closes the app when triggered automatically after idle.
 
-To stop the monitor, disable Brain Warmup under Login Items & Extensions. Deleting the app removes the bundled monitor.
+## Test and build
 
-The app targets macOS 13 or later on Apple Silicon. The provided build is locally signed and has not been notarized. macOS may require opening it through Finder's Open action or allowing it in Privacy & Security.
+Run the full test suite (timers, scoring, aliases, prompt randomization, round transitions, replay, skip semantics, and history persistence):
 
-## Build
+```sh
+./scripts/test.sh
+```
 
-Run `./scripts/build.sh` with Apple's command line tools installed. The app and ZIP appear in `build/`.
+Build the locally signed Apple Silicon app bundle and ZIP (`build/Brain Warmup.zip`):
 
-## Roadmap
+```sh
+./scripts/build.sh
+```
 
-Add on-device performance history and charts for typing WPM, typing accuracy, math performance by operation, and response times.
+GitHub Actions (`.github/workflows/checks.yml`) runs both `./scripts/test.sh` and `./scripts/build.sh` on `macos-latest` for every push and pull request.
