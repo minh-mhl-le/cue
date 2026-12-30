@@ -177,6 +177,72 @@ enum TypingPromptGenerator {
     }
 }
 
+struct TypingLine: Equatable {
+    let startIndex: Int
+    /// Exclusive index including the trailing wrap space (if not the final line).
+    let endIndex: Int
+    /// Exclusive index excluding the trailing wrap space for clean visual rendering.
+    let displayEndIndex: Int
+}
+
+struct TypingWindow: Equatable {
+    let lines: [TypingLine]
+    let firstVisibleLine: Int
+    let currentLineIndex: Int
+}
+
+enum TypingLineLayout {
+    static func wrap(words: [String], maxCharsPerLine: Int) -> [TypingLine] {
+        guard !words.isEmpty else { return [] }
+        let limit = max(12, maxCharsPerLine)
+        var lines: [TypingLine] = []
+        var cursor = 0
+        var lineStart = 0
+        var lineLength = 0
+
+        for (i, word) in words.enumerated() {
+            let isLast = i == words.count - 1
+            let wordLen = word.count
+            if lineLength == 0 {
+                lineStart = cursor
+                lineLength = wordLen
+            } else if lineLength + 1 + wordLen <= limit {
+                lineLength += 1 + wordLen
+            } else {
+                // Close previous line. Its trailing space sits right at `lineStart + lineLength`.
+                let displayEnd = lineStart + lineLength
+                lines.append(TypingLine(startIndex: lineStart, endIndex: displayEnd + 1, displayEndIndex: displayEnd))
+                lineStart = cursor
+                lineLength = wordLen
+            }
+            cursor += wordLen + (isLast ? 0 : 1)
+        }
+        let finalDisplayEnd = lineStart + lineLength
+        lines.append(TypingLine(startIndex: lineStart, endIndex: finalDisplayEnd, displayEndIndex: finalDisplayEnd))
+        return lines
+    }
+
+    static func visibleWindow(lines: [TypingLine], position: Int, visibleCount: Int = 3) -> TypingWindow {
+        guard !lines.isEmpty else {
+            return TypingWindow(lines: [], firstVisibleLine: 0, currentLineIndex: 0)
+        }
+        let currentIndex = lines.firstIndex { position >= $0.startIndex && position < $0.endIndex }
+            ?? (lines.count - 1)
+        let firstVisible: Int
+        if lines.count <= visibleCount || currentIndex < visibleCount - 1 {
+            firstVisible = 0
+        } else {
+            firstVisible = min(currentIndex - 1, lines.count - visibleCount)
+        }
+        let lastExclusive = min(lines.count, firstVisible + visibleCount)
+        return TypingWindow(
+            lines: Array(lines[firstVisible..<lastExclusive]),
+            firstVisibleLine: firstVisible,
+            currentLineIndex: currentIndex
+        )
+    }
+}
+
 enum MathOperation: String, Codable, CaseIterable, Equatable {
     case add
     case subtract
