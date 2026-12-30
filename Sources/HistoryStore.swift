@@ -121,8 +121,33 @@ final class HistoryStore: ObservableObject {
     }
 
     private static func load(from url: URL) -> HistoryData {
-        guard let raw = try? Data(contentsOf: url) else { return HistoryData() }
-        return (try? makeDecoder().decode(HistoryData.self, from: raw)) ?? HistoryData()
+        guard FileManager.default.fileExists(atPath: url.path) else { return HistoryData() }
+        do {
+            let raw = try Data(contentsOf: url)
+            if raw.isEmpty { return HistoryData() }
+            do {
+                return try makeDecoder().decode(HistoryData.self, from: raw)
+            } catch {
+                backupCorruptFile(at: url, reason: error.localizedDescription)
+                return HistoryData()
+            }
+        } catch {
+            backupCorruptFile(at: url, reason: error.localizedDescription)
+            return HistoryData()
+        }
+    }
+
+    private static func backupCorruptFile(at url: URL, reason: String) {
+        let formatter = ISO8601DateFormatter()
+        let stamp = formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let backupURL = url.deletingLastPathComponent()
+            .appendingPathComponent("history.corrupt-\(stamp)-\(UUID().uuidString.prefix(6)).json")
+        do {
+            try FileManager.default.copyItem(at: url, to: backupURL)
+            NSLog("Brain Warmup backed up unreadable history to %@ (%@)", backupURL.lastPathComponent, reason)
+        } catch {
+            NSLog("Brain Warmup could not back up unreadable history (%@): %@", reason, error.localizedDescription)
+        }
     }
 
     private func persist() {

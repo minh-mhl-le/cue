@@ -56,7 +56,15 @@ final class SessionEngine: ObservableObject {
     @Published private(set) var typingResults: [TypingMetrics] = []
     @Published private(set) var lastMathSummary: MathRoundSummary?
     @Published private(set) var lastTriviaSummary: TriviaRoundSummary?
-    @Published var showingSkip = false
+    @Published var showingSkip = false {
+        didSet {
+            if showingSkip && !oldValue {
+                pauseTimerForSkipDialog()
+            } else if !showingSkip && oldValue {
+                resumeTimerAfterSkipDialog()
+            }
+        }
+    }
 
     let mode: SessionMode
     let sessionId: UUID
@@ -73,9 +81,12 @@ final class SessionEngine: ObservableObject {
     private var problemShownAt: Date?
     private var triviaPromptStartedAt: Date?
     private var timer: Timer?
+    private var pausedRemaining: TimeInterval?
+    private var pausedAt: Date?
     private var attempts = 0
     private var correctAttempts = 0
     private var ended = false
+    private(set) var promptCharacters: [Character] = []
 
     init(
         mode: SessionMode,
@@ -96,7 +107,9 @@ final class SessionEngine: ObservableObject {
         self.useTimer = useTimer
         self.onReturnToHub = onReturnToHub
         self.onCloseApp = onCloseApp
-        self.typingWords = TypingPromptGenerator.makeWords()
+        let initialWords = TypingPromptGenerator.makeWords()
+        self.typingWords = initialWords
+        self.promptCharacters = Array(initialWords.joined(separator: " "))
         self.problem = ArithmeticProblem.make()
         self.triviaPrompts = TriviaSelector.select(
             from: bank,
@@ -121,10 +134,6 @@ final class SessionEngine: ObservableObject {
     }
 
     private let useTimer: Bool
-
-    var promptCharacters: [Character] {
-        Array(typingWords.joined(separator: " "))
-    }
 
     var currentTriviaPrompt: TriviaPrompt? {
         switch phase {
@@ -185,7 +194,9 @@ final class SessionEngine: ObservableObject {
         }
         if slot == 0 {
             typingCharacters = []
-            typingWords = TypingPromptGenerator.makeWords()
+            let nextWords = TypingPromptGenerator.makeWords()
+            typingWords = nextWords
+            promptCharacters = Array(nextWords.joined(separator: " "))
             attempts = 0
             correctAttempts = 0
             liveWPM = 0
@@ -350,6 +361,7 @@ final class SessionEngine: ObservableObject {
     }
 
     func tick(at now: Date? = nil) {
+        guard !showingSkip, !ended else { return }
         let current = now ?? nowProvider()
         guard let deadline else { return }
         let secondsLeft = deadline.timeIntervalSince(current)
@@ -474,6 +486,42 @@ final class SessionEngine: ObservableObject {
         onCloseApp()
     }
 
+    func stopForReplacement() {
+        ended = true
+        stopTimer()
+    }
+
+    private func pauseTimerForSkipDialog() {
+        guard !ended, running, let deadline else { return }
+        let now = nowProvider()
+        pausedRemaining = max(0, deadline.timeIntervalSince(now))
+        pausedAt = now
+        timer?.invalidate()
+        timer = nil
+        self.deadline = nil
+    }
+
+    private func resumeTimerAfterSkipDialog() {
+        guard !ended, running, let pausedRemaining else { return }
+        let now = nowProvider()
+        if let pausedAt {
+            let delta = max(0, now.timeIntervalSince(pausedAt))
+            roundStartedAt = roundStartedAt?.addingTimeInterval(delta)
+            problemShownAt = problemShownAt?.addingTimeInterval(delta)
+            triviaPromptStartedAt = triviaPromptStartedAt?.addingTimeInterval(delta)
+        }
+        self.pausedRemaining = nil
+        self.pausedAt = nil
+        deadline = now.addingTimeInterval(pausedRemaining)
+        remaining = max(0, Int(ceil(pausedRemaining)))
+        guard useTimer else { return }
+        let newTimer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            self?.tick()
+        }
+        timer = newTimer
+        RunLoop.main.add(newTimer, forMode: .common)
+    }
+
     private func updateLiveTypingStats(at now: Date? = nil) {
         let current = now ?? nowProvider()
         guard let started = roundStartedAt else {
@@ -506,6 +554,8 @@ final class SessionEngine: ObservableObject {
         timer?.invalidate()
         timer = nil
         deadline = nil
+        pausedRemaining = nil
+        pausedAt = nil
         running = false
     }
 

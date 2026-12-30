@@ -22,8 +22,15 @@ struct HistoryView: View {
         rounds.filter { $0.kind == .trivia && $0.trivia != nil }
     }
 
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM d, HH:mm"
+        return formatter
+    }()
+
     private var fullWarmupsCount: Int {
-        store.filteredWarmups(range: range).count
+        guard originFilter != .individual else { return 0 }
+        return store.filteredWarmups(range: range).count
     }
 
     private var averageWPM: String {
@@ -356,9 +363,7 @@ struct HistoryView: View {
     }
 
     private func formatDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d, HH:mm"
-        return formatter.string(from: date)
+        Self.dateFormatter.string(from: date)
     }
 
     private func roundSummaryText(_ round: RoundRecord) -> String {

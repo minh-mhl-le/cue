@@ -7,7 +7,7 @@ enum TriviaBank {
             category: "Geography",
             prompt: "Name a landlocked country in Europe or South America",
             answers: [
-                TriviaAnswer(canonical: "Switzerland", aliases: ["Swiss", "CH"], rarity: 15),
+                TriviaAnswer(canonical: "Switzerland", aliases: ["CH"], rarity: 15),
                 TriviaAnswer(canonical: "Austria", aliases: [], rarity: 20),
                 TriviaAnswer(canonical: "Hungary", aliases: [], rarity: 30),
                 TriviaAnswer(canonical: "Czechia", aliases: ["Czech Republic"], rarity: 35),
@@ -67,8 +67,6 @@ enum TriviaBank {
             answers: [
                 TriviaAnswer(canonical: "Kenya", aliases: [], rarity: 22),
                 TriviaAnswer(canonical: "Kazakhstan", aliases: [], rarity: 35),
-                TriviaAnswer(canonical: "South Korea", aliases: ["Korea", "Republic of Korea"], rarity: 20),
-                TriviaAnswer(canonical: "North Korea", aliases: ["DPRK"], rarity: 28),
                 TriviaAnswer(canonical: "Kuwait", aliases: [], rarity: 48),
                 TriviaAnswer(canonical: "Kyrgyzstan", aliases: ["Kyrgyz Republic"], rarity: 74),
                 TriviaAnswer(canonical: "Kiribati", aliases: [], rarity: 88),
@@ -655,7 +653,7 @@ enum TriviaBank {
                 TriviaAnswer(canonical: "Cardamom", aliases: [], rarity: 48),
                 TriviaAnswer(canonical: "Saffron", aliases: [], rarity: 38),
                 TriviaAnswer(canonical: "Coriander", aliases: [], rarity: 42),
-                TriviaAnswer(canonical: "Star Anise", aliases: ["Anise"], rarity: 54),
+                TriviaAnswer(canonical: "Star Anise", aliases: [], rarity: 54),
                 TriviaAnswer(canonical: "Sumac", aliases: [], rarity: 72),
                 TriviaAnswer(canonical: "Fenugreek", aliases: [], rarity: 78),
                 TriviaAnswer(canonical: "Mace", aliases: [], rarity: 86),
@@ -721,7 +719,6 @@ enum TriviaBank {
                 TriviaAnswer(canonical: "Anaconda", aliases: [], rarity: 26),
                 TriviaAnswer(canonical: "Gila Monster", aliases: [], rarity: 62),
                 TriviaAnswer(canonical: "Gharial", aliases: [], rarity: 84),
-                TriviaAnswer(canonical: "Tuatara", aliases: [], rarity: 88),
                 TriviaAnswer(canonical: "Skink", aliases: [], rarity: 68),
                 TriviaAnswer(canonical: "Caiman", aliases: [], rarity: 70),
             ]

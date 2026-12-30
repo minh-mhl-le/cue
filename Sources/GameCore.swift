@@ -273,7 +273,7 @@ enum TriviaNormalizer {
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .lowercased()
         let cleaned = folded.unicodeScalars.map { scalar -> Character in
-            if CharacterSet.alphanumerics.contains(scalar) {
+            if CharacterSet.alphanumerics.contains(scalar) || scalar == "+" || scalar == "#" {
                 return Character(scalar)
             }
             if scalar == "&" {

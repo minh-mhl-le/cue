@@ -53,6 +53,10 @@ final class AppController: ObservableObject {
     }
 
     func triggerIdleWarmupIfNeeded() {
+        if let active = activeEngine, active.mode == .warmup(launchMode: .idleTrigger), active.phase != .summary {
+            return
+        }
+        activeEngine?.stopForReplacement()
         startWarmup(launchMode: .idleTrigger)
     }
 }
@@ -77,6 +81,7 @@ struct HubView: View {
                         }
                     }
                 )
+                .id(engine.sessionId)
             } else {
                 hubShell
             }

@@ -34,9 +34,12 @@ enum BrainWarmupTests {
         testTriviaBankAndAliases()
         testTriviaSelectorAvoidsRecentRepeats()
         testLaunchAndSkipRules()
+        testSkipAlertPausesTimer()
+        testTypingAndMathBackspaceAndLiveTick()
         testFullWarmupTransitionsAndHistory()
         testSkipSavesCompletedRoundsWithoutFullWarmup()
         testIndividualPlayAndHistoryFilters()
+        testTriviaTimeoutAndCompletionDedup()
         testHistoryCorruptRecovery()
         print("All Brain Warmup tests passed.")
     }
@@ -120,6 +123,20 @@ enum BrainWarmupTests {
 
         let miss = geo.evaluate(input: "Atlantis")
         expect(!miss.accepted && miss.canonical == nil && miss.rarity == 0, "unknown answer rejected")
+
+        let tech = TriviaBank.all.first { $0.id == "tech-language" }!
+        let cMatch = tech.evaluate(input: "C")
+        let cppMatch = tech.evaluate(input: "C++")
+        let csharpMatch = tech.evaluate(input: "C#")
+        expect(cMatch.accepted && cMatch.canonical == "C" && cMatch.rarity == 20, "C matches C")
+        expect(cppMatch.accepted && cppMatch.canonical == "C++" && cppMatch.rarity == 22, "C++ matches C++, not C")
+        expect(!csharpMatch.accepted, "C# is not falsely accepted as C")
+
+        let reptiles = TriviaBank.all.first { $0.id == "nat-reptile" }!
+        expect(!reptiles.evaluate(input: "Tuatara").accepted, "tuatara removed from lizard/snake/crocodilian prompt")
+
+        let kCountries = TriviaBank.all.first { $0.id == "geo-starts-with-k" }!
+        expect(!kCountries.evaluate(input: "South Korea").accepted, "South Korea removed from starts-with-K prompt")
     }
 
     static func testTriviaSelectorAvoidsRecentRepeats() {
@@ -329,12 +346,136 @@ enum BrainWarmupTests {
         expect(store.filteredRounds(range: .all, origin: .individual, now: now).count == 1, "individual filter matches individual only")
     }
 
+    static func testSkipAlertPausesTimer() {
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        let store = HistoryStore(fileURL: url)
+        let clock = TestClock()
+        let engine = SessionEngine(mode: .warmup(launchMode: .manual), store: store, nowProvider: { clock.now }, useTimer: false)
+
+        engine.handleTypingCharacter(engine.promptCharacters[0])
+        clock.advance(5)
+        engine.tick()
+        expect(engine.remaining == 10, "5s elapsed leaves 10s")
+
+        engine.showingSkip = true
+        clock.advance(30)
+        engine.tick()
+        expect(engine.phase == .typing(slot: 0) && engine.remaining == 10, "timer frozen while skip alert open")
+
+        engine.showingSkip = false
+        expect(engine.remaining == 10, "remaining time preserved after closing skip alert")
+        clock.advance(10)
+        engine.tick()
+        guard case .typingResult(let slot, _) = engine.phase, slot == 0 else {
+            expect(false, "typing round finishes after remaining 10s elapses")
+            return
+        }
+    }
+
+    static func testTypingAndMathBackspaceAndLiveTick() {
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        let store = HistoryStore(fileURL: url)
+        let clock = TestClock()
+        let engine = SessionEngine(mode: .warmup(launchMode: .manual), store: store, nowProvider: { clock.now }, useTimer: false)
+
+        let p = engine.promptCharacters
+        for ch in p.prefix(6) {
+            engine.handleTypingCharacter(ch)
+        }
+        engine.handleTypingBackspace()
+        expect(engine.typingCharacters.count == 5, "typing backspace removes last character")
+        clock.advance(6)
+        engine.tick()
+        expect(engine.liveWPM == 10, "live WPM recomputed on tick (5 chars in 6s = 10 WPM)")
+
+        engine.forceFinishRoundForTesting()
+        engine.continueAfterTypingResult()
+        for ch in engine.promptCharacters.prefix(5) {
+            engine.handleTypingCharacter(ch)
+        }
+        engine.forceFinishRoundForTesting()
+        engine.continueAfterTypingResult()
+        engine.handleReturn()
+
+        engine.handleMathDigit("9")
+        engine.handleMathDigit("8")
+        engine.handleMathBackspace()
+        expect(engine.answer == "9", "math backspace removes last digit")
+    }
+
+    static func testTriviaTimeoutAndCompletionDedup() {
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        let store = HistoryStore(fileURL: url)
+        let clock = TestClock()
+
+        let engine = SessionEngine(mode: .individual(.trivia), store: store, nowProvider: { clock.now }, useTimer: false)
+        engine.startTrivia()
+        clock.advance(26)
+        engine.tick()
+        guard case .triviaFeedback(let item, _) = engine.phase else {
+            expect(false, "expected triviaFeedback on timeout")
+            return
+        }
+        expect(item.timedOut && item.matchedCanonical == nil && item.rarity == 0, "trivia timeout marks timedOut with 0 rarity")
+
+        // Incomplete warmup completion must be rejected.
+        let sid = UUID()
+        store.recordRound(
+            RoundRecord.typingRecord(
+                origin: .warmup,
+                warmupSessionId: sid,
+                slot: 0,
+                metrics: TypingMetrics(wordsPerMinute: 50, accuracy: 95, correctChars: 60, attempts: 63, durationSeconds: 15)
+            )
+        )
+        store.recordWarmupCompletion(sessionId: sid)
+        expect(store.data.completedWarmups.isEmpty, "incomplete session cannot record warmup completion")
+
+        // Deduplication check.
+        store.recordRound(
+            RoundRecord.typingRecord(
+                origin: .warmup,
+                warmupSessionId: sid,
+                slot: 1,
+                metrics: TypingMetrics(wordsPerMinute: 55, accuracy: 96, correctChars: 66, attempts: 68, durationSeconds: 15)
+            )
+        )
+        store.recordRound(
+            RoundRecord.mathRecord(
+                origin: .warmup,
+                warmupSessionId: sid,
+                summary: MathRoundSummary(score: 12, durationSeconds: 120, attempts: [
+                    MathAttemptRecord(operation: .add, responseTimeMs: 1200, expression: "2 + 3", answer: 5)
+                ])
+            )
+        )
+        store.recordRound(
+            RoundRecord.triviaRecord(
+                origin: .warmup,
+                warmupSessionId: sid,
+                summary: TriviaRoundSummary(items: [], totalScore: 100, durationPerPrompt: 25)
+            )
+        )
+        store.recordWarmupCompletion(sessionId: sid)
+        store.recordWarmupCompletion(sessionId: sid)
+        expect(store.data.completedWarmups.count == 1, "warmup completion deduplicated")
+
+        let reloaded = HistoryStore(fileURL: url)
+        expect(reloaded.data.rounds.contains { $0.math?.attempts.first?.responseTimeMs == 1200 }, "math attempts survive reload")
+    }
+
     static func testHistoryCorruptRecovery() {
         let url = makeTempHistoryURL()
         defer { cleanupTempHistory(url) }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? Data("not valid json".utf8).write(to: url)
         let store = HistoryStore(fileURL: url)
         expect(store.data.rounds.isEmpty && store.data.completedWarmups.isEmpty, "corrupt file recovers to empty store")
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        expect(files.contains { $0.hasPrefix("history.corrupt-") }, "corrupt file backed up before continuing")
     }
 }

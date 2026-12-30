@@ -28,7 +28,8 @@ private struct KeyboardCapture: NSViewRepresentable {
         let becameActive = active && !context.coordinator.wasActive
         let dismissedSkip = context.coordinator.wasShowingSkip && !engine.showingSkip && active
         let phaseChanged = context.coordinator.lastPhase != engine.phase && active
-        if becameActive || dismissedSkip || phaseChanged {
+        let runningChanged = context.coordinator.wasRunning != engine.running && active
+        if becameActive || dismissedSkip || phaseChanged || runningChanged {
             DispatchQueue.main.async { [weak view] in
                 guard let view else { return }
                 view.window?.makeFirstResponder(view)
@@ -37,6 +38,7 @@ private struct KeyboardCapture: NSViewRepresentable {
         context.coordinator.wasActive = active
         context.coordinator.wasShowingSkip = engine.showingSkip
         context.coordinator.lastPhase = engine.phase
+        context.coordinator.wasRunning = engine.running
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -45,6 +47,7 @@ private struct KeyboardCapture: NSViewRepresentable {
         var wasActive = false
         var wasShowingSkip = false
         var lastPhase: SessionPhase?
+        var wasRunning = false
     }
 
     private static func dispatch(_ event: NSEvent, to engine: SessionEngine) {
@@ -137,6 +140,11 @@ struct WarmupView: View {
         }
         .onChange(of: engine.phase) { newPhase in
             if case .trivia = newPhase {
+                DispatchQueue.main.async { triviaFieldFocused = true }
+            }
+        }
+        .onChange(of: engine.showingSkip) { showing in
+            if !showing, case .trivia = engine.phase {
                 DispatchQueue.main.async { triviaFieldFocused = true }
             }
         }
@@ -354,6 +362,8 @@ struct WarmupView: View {
                             .buttonStyle(PrimaryActionButtonStyle())
                     }
                     Button("Back to Hub") { engine.backToHub() }
+                        .buttonStyle(SecondaryActionButtonStyle())
+                    Button("Close") { engine.closeApp() }
                         .buttonStyle(SecondaryActionButtonStyle())
                 }
             }
@@ -600,9 +610,15 @@ struct WarmupView: View {
         .cornerRadius(6)
     }
 
+    private var isCompletedScreen: Bool {
+        if case .summary = engine.phase { return true }
+        if !engine.mode.isWarmup, case .typingResult = engine.phase { return true }
+        return false
+    }
+
     private var footer: some View {
         HStack {
-            if case .summary = engine.phase {
+            if isCompletedScreen {
                 Text("Saved to history on this Mac")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundColor(BrandTheme.muted)
@@ -612,9 +628,7 @@ struct WarmupView: View {
                     .foregroundColor(BrandTheme.muted)
             }
             Spacer()
-            if case .summary = engine.phase {
-                EmptyView()
-            } else {
+            if !isCompletedScreen {
                 Button(engine.mode.isWarmup ? "Skip this time" : "Back to Hub") {
                     engine.showingSkip = true
                 }
