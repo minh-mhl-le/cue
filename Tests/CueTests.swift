@@ -26,7 +26,7 @@ private func expect(_ condition: @autoclosure () -> Bool, _ message: String, fil
 }
 
 @main
-enum BrainWarmupTests {
+enum CueTests {
     static func main() {
         testIdleEvaluation()
         testTypingMetricsAndPrompts()
@@ -43,12 +43,13 @@ enum BrainWarmupTests {
         testIndividualPlayAndHistoryFilters()
         testTriviaTimeoutAndCompletionDedup()
         testHistoryCorruptRecovery()
-        print("All Brain Warmup tests passed.")
+        testLegacyHistoryMigration()
+        print("All Cue tests passed.")
     }
 
     static func makeTempHistoryURL() -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("brain-warmup-tests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("cue-tests-\(UUID().uuidString)", isDirectory: true)
         return dir.appendingPathComponent("history.json")
     }
 
@@ -247,8 +248,8 @@ enum BrainWarmupTests {
     }
 
     static func testLaunchAndSkipRules() {
-        expect(SessionRules.launchMode(from: ["BrainWarmup"]) == .manual, "manual launch default")
-        expect(SessionRules.launchMode(from: ["BrainWarmup", "--auto-warmup"]) == .idleTrigger, "auto-warmup argument parsed")
+        expect(SessionRules.launchMode(from: ["Cue"]) == .manual, "manual launch default")
+        expect(SessionRules.launchMode(from: ["Cue", "--auto-warmup"]) == .idleTrigger, "auto-warmup argument parsed")
         expect(SessionRules.skipOutcome(for: .manual) == .returnToHub, "manual skip returns to hub")
         expect(SessionRules.skipOutcome(for: .idleTrigger) == .closeApp, "idle trigger skip closes app")
     }
@@ -562,5 +563,31 @@ enum BrainWarmupTests {
         expect(store.data.rounds.isEmpty && store.data.completedWarmups.isEmpty, "corrupt file recovers to empty store")
         let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         expect(files.contains { $0.hasPrefix("history.corrupt-") }, "corrupt file backed up before continuing")
+    }
+
+    static func testLegacyHistoryMigration() {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cue-migration-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let legacyURL = root.appendingPathComponent("Brain Warmup/history.json")
+        let targetURL = root.appendingPathComponent("Cue/history.json")
+
+        let legacyStore = HistoryStore(fileURL: legacyURL, legacyURL: nil)
+        legacyStore.recordRound(
+            RoundRecord.typingRecord(
+                origin: .warmup,
+                warmupSessionId: UUID(),
+                slot: 0,
+                metrics: TypingMetrics(wordsPerMinute: 149, accuracy: 100, correctChars: 186, attempts: 186, durationSeconds: 15)
+            )
+        )
+
+        let migrated = HistoryStore.migrateLegacyHistoryIfNeeded(from: legacyURL, to: targetURL)
+        expect(migrated, "copies legacy history when target is missing")
+        let loaded = HistoryStore(fileURL: targetURL, legacyURL: nil)
+        expect(loaded.data.rounds.count == 1 && loaded.data.rounds[0].typing?.wordsPerMinute == 149, "migrated data matches")
+
+        let secondAttempt = HistoryStore.migrateLegacyHistoryIfNeeded(from: legacyURL, to: targetURL)
+        expect(!secondAttempt, "does not overwrite existing Cue history")
     }
 }

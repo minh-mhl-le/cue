@@ -97,7 +97,7 @@ enum SessionRules {
     }
 
     static let autoWarmupArgument = "--auto-warmup"
-    static let autoWarmupNotification = "com.minhle.brainwarmup.autoWarmup"
+    static let autoWarmupNotification = "com.minhle.cue.autoWarmup"
 
     static func launchMode(from arguments: [String]) -> LaunchMode {
         arguments.contains(autoWarmupArgument) ? .idleTrigger : .manual

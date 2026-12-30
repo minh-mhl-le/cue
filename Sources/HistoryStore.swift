@@ -98,12 +98,42 @@ final class HistoryStore: ObservableObject {
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
         return support
+            .appendingPathComponent("Cue", isDirectory: true)
+            .appendingPathComponent("history.json")
+    }
+
+    static var legacyFileURL: URL {
+        let fm = FileManager.default
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return support
             .appendingPathComponent("Brain Warmup", isDirectory: true)
             .appendingPathComponent("history.json")
     }
 
-    init(fileURL: URL = HistoryStore.defaultFileURL) {
+    @discardableResult
+    static func migrateLegacyHistoryIfNeeded(from legacyURL: URL, to targetURL: URL) -> Bool {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: targetURL.path),
+              fm.fileExists(atPath: legacyURL.path) else {
+            return false
+        }
+        do {
+            try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: legacyURL, to: targetURL)
+            NSLog("Cue migrated existing history from Brain Warmup to Cue.")
+            return true
+        } catch {
+            NSLog("Cue could not migrate legacy history: %@", error.localizedDescription)
+            return false
+        }
+    }
+
+    init(fileURL: URL = HistoryStore.defaultFileURL, legacyURL: URL? = HistoryStore.legacyFileURL) {
         self.fileURL = fileURL
+        if fileURL == Self.defaultFileURL, let legacyURL {
+            Self.migrateLegacyHistoryIfNeeded(from: legacyURL, to: fileURL)
+        }
         self.data = Self.load(from: fileURL)
     }
 
@@ -144,9 +174,9 @@ final class HistoryStore: ObservableObject {
             .appendingPathComponent("history.corrupt-\(stamp)-\(UUID().uuidString.prefix(6)).json")
         do {
             try FileManager.default.copyItem(at: url, to: backupURL)
-            NSLog("Brain Warmup backed up unreadable history to %@ (%@)", backupURL.lastPathComponent, reason)
+            NSLog("Cue backed up unreadable history to %@ (%@)", backupURL.lastPathComponent, reason)
         } catch {
-            NSLog("Brain Warmup could not back up unreadable history (%@): %@", reason, error.localizedDescription)
+            NSLog("Cue could not back up unreadable history (%@): %@", reason, error.localizedDescription)
         }
     }
 
@@ -157,7 +187,7 @@ final class HistoryStore: ObservableObject {
             let encoded = try Self.makeEncoder().encode(data)
             try encoded.write(to: fileURL, options: .atomic)
         } catch {
-            NSLog("Brain Warmup failed to save history: %@", error.localizedDescription)
+            NSLog("Cue failed to save history: %@", error.localizedDescription)
         }
     }
 

@@ -174,7 +174,7 @@ struct WarmupView: View {
     private var skipAlertMessage: String {
         switch SessionRules.skipOutcome(for: engine.mode.launchMode) {
         case .closeApp:
-            return "Any finished rounds are already saved. You can open Brain Warmup again whenever you like."
+            return "Any finished rounds are already saved. You can open Cue again whenever you like."
         case .returnToHub:
             return "Any finished rounds are already saved. You can start again from the hub anytime."
         }
