@@ -1,0 +1,407 @@
+import Foundation
+
+enum LaunchMode: String, Codable, Equatable {
+    case manual
+    case idleTrigger
+}
+
+enum SessionOrigin: String, Codable, CaseIterable, Equatable {
+    case warmup
+    case individual
+
+    var label: String {
+        switch self {
+        case .warmup: return "Warm-up"
+        case .individual: return "Individual"
+        }
+    }
+}
+
+enum HistoryOriginFilter: String, CaseIterable, Equatable {
+    case all
+    case warmup
+    case individual
+
+    var label: String {
+        switch self {
+        case .all: return "All"
+        case .warmup: return "Warm-ups"
+        case .individual: return "Individual"
+        }
+    }
+
+    func matches(_ origin: SessionOrigin) -> Bool {
+        switch self {
+        case .all: return true
+        case .warmup: return origin == .warmup
+        case .individual: return origin == .individual
+        }
+    }
+}
+
+enum HistoryRange: String, CaseIterable, Equatable {
+    case week
+    case month
+    case quarter
+    case all
+
+    var label: String {
+        switch self {
+        case .week: return "7 days"
+        case .month: return "30 days"
+        case .quarter: return "90 days"
+        case .all: return "All time"
+        }
+    }
+
+    var days: Int? {
+        switch self {
+        case .week: return 7
+        case .month: return 30
+        case .quarter: return 90
+        case .all: return nil
+        }
+    }
+}
+
+enum RoundKind: String, Codable, CaseIterable, Equatable {
+    case typing
+    case math
+    case trivia
+
+    var label: String {
+        switch self {
+        case .typing: return "Typing"
+        case .math: return "Mental math"
+        case .trivia: return "Trivia"
+        }
+    }
+}
+
+enum SkipOutcome: Equatable {
+    case returnToHub
+    case closeApp
+}
+
+enum SessionRules {
+    static let typingSeconds = 15
+    static let mathSeconds = 120
+    static let triviaSecondsPerPrompt = 25
+    static let triviaPromptsPerRound = 7
+
+    static func skipOutcome(for mode: LaunchMode) -> SkipOutcome {
+        switch mode {
+        case .manual: return .returnToHub
+        case .idleTrigger: return .closeApp
+        }
+    }
+
+    static let autoWarmupArgument = "--auto-warmup"
+    static let autoWarmupNotification = "com.minhle.brainwarmup.autoWarmup"
+
+    static func launchMode(from arguments: [String]) -> LaunchMode {
+        arguments.contains(autoWarmupArgument) ? .idleTrigger : .manual
+    }
+}
+
+struct RoundDurations: Equatable {
+    let typing: Int
+    let math: Int
+    let triviaPerPrompt: Int
+    let triviaPromptCount: Int
+
+    static let standard = RoundDurations(
+        typing: SessionRules.typingSeconds,
+        math: SessionRules.mathSeconds,
+        triviaPerPrompt: SessionRules.triviaSecondsPerPrompt,
+        triviaPromptCount: SessionRules.triviaPromptsPerRound
+    )
+}
+
+struct TypingMetrics: Codable, Equatable {
+    let wordsPerMinute: Int
+    let accuracy: Int
+    let correctChars: Int
+    let attempts: Int
+    let durationSeconds: Int
+
+    static func computeWPM(correctChars: Int, elapsedSeconds: TimeInterval) -> Int {
+        guard correctChars > 0, elapsedSeconds > 0 else { return 0 }
+        let minutes = max(elapsedSeconds, 0.5) / 60.0
+        return Int((Double(correctChars) / 5.0 / minutes).rounded())
+    }
+
+    static func computeFinalWPM(correctChars: Int, durationSeconds: Int) -> Int {
+        guard correctChars > 0, durationSeconds > 0 else { return 0 }
+        let minutes = Double(durationSeconds) / 60.0
+        return Int((Double(correctChars) / 5.0 / minutes).rounded())
+    }
+
+    static func computeAccuracy(correctAttempts: Int, attempts: Int) -> Int {
+        guard attempts > 0 else { return 0 }
+        return Int((100.0 * Double(correctAttempts) / Double(attempts)).rounded())
+    }
+}
+
+enum TypingPromptGenerator {
+    static let vocabulary: [String] = """
+    river light near window field paper quiet morning land soft after mountain wide switch
+    open bridge glass coast another still across map north wind space bright early trail
+    reach garden point ocean often every line clear sun green build place water time
+    turn found mile story learn day spring walk cloud stone simple road small sound
+    move rest deep world bring view change shape tree listen think once again west
+    under leaf far close blue keep path sky snow shore find watch grain harbor desk
+    frame silver timber warm plain fold draft spark bench signal clock mirror route
+    """.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+
+    static func makeWords(count: Int = 180) -> [String] {
+        var rng = SystemRandomNumberGenerator()
+        return makeWords(count: count, using: &rng)
+    }
+
+    static func makeWords<R: RandomNumberGenerator>(count: Int = 180, using rng: inout R) -> [String] {
+        var words: [String] = []
+        words.reserveCapacity(count)
+        for _ in 0..<count {
+            var candidate = vocabulary.randomElement(using: &rng) ?? "light"
+            if let last = words.last, vocabulary.count > 1 {
+                var tries = 0
+                while candidate == last && tries < 6 {
+                    candidate = vocabulary.randomElement(using: &rng) ?? "light"
+                    tries += 1
+                }
+            }
+            words.append(candidate)
+        }
+        return words
+    }
+}
+
+enum MathOperation: String, Codable, CaseIterable, Equatable {
+    case add
+    case subtract
+    case multiply
+    case divide
+
+    var symbol: String {
+        switch self {
+        case .add: return "+"
+        case .subtract: return "−"
+        case .multiply: return "×"
+        case .divide: return "÷"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .add: return "Addition"
+        case .subtract: return "Subtraction"
+        case .multiply: return "Multiplication"
+        case .divide: return "Division"
+        }
+    }
+}
+
+struct ArithmeticProblem: Equatable {
+    let expression: String
+    let answer: Int
+    let operation: MathOperation
+
+    static func make(operation: MathOperation? = nil) -> ArithmeticProblem {
+        var rng = SystemRandomNumberGenerator()
+        return make(operation: operation, using: &rng)
+    }
+
+    static func make<R: RandomNumberGenerator>(operation: MathOperation? = nil, using rng: inout R) -> ArithmeticProblem {
+        let op = operation ?? MathOperation.allCases.randomElement(using: &rng) ?? .add
+        switch op {
+        case .add:
+            let first = Int.random(in: 2...100, using: &rng)
+            let second = Int.random(in: 2...100, using: &rng)
+            return ArithmeticProblem(expression: "\(first) + \(second)", answer: first + second, operation: .add)
+        case .subtract:
+            let first = Int.random(in: 2...100, using: &rng)
+            let second = Int.random(in: 2...100, using: &rng)
+            return ArithmeticProblem(expression: "\(first + second) − \(first)", answer: second, operation: .subtract)
+        case .multiply:
+            let first = Int.random(in: 2...12, using: &rng)
+            let second = Int.random(in: 2...100, using: &rng)
+            return ArithmeticProblem(expression: "\(first) × \(second)", answer: first * second, operation: .multiply)
+        case .divide:
+            let first = Int.random(in: 2...12, using: &rng)
+            let second = Int.random(in: 2...100, using: &rng)
+            return ArithmeticProblem(expression: "\(first * second) ÷ \(first)", answer: second, operation: .divide)
+        }
+    }
+}
+
+struct MathAttemptRecord: Codable, Equatable {
+    let operation: MathOperation
+    let responseTimeMs: Int
+    let expression: String
+    let answer: Int
+}
+
+struct MathRoundSummary: Codable, Equatable {
+    let score: Int
+    let durationSeconds: Int
+    let attempts: [MathAttemptRecord]
+
+    var averageResponseTimeMs: Int? {
+        guard !attempts.isEmpty else { return nil }
+        let total = attempts.reduce(0) { $0 + $1.responseTimeMs }
+        return Int((Double(total) / Double(attempts.count)).rounded())
+    }
+
+    func averageResponseTimeMs(for operation: MathOperation) -> Int? {
+        let matching = attempts.filter { $0.operation == operation }
+        guard !matching.isEmpty else { return nil }
+        let total = matching.reduce(0) { $0 + $1.responseTimeMs }
+        return Int((Double(total) / Double(matching.count)).rounded())
+    }
+}
+
+struct TriviaAnswer: Codable, Equatable {
+    let canonical: String
+    let aliases: [String]
+    let rarity: Int
+}
+
+enum TriviaNormalizer {
+    static func normalize(_ raw: String) -> String {
+        let folded = raw
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased()
+        let cleaned = folded.unicodeScalars.map { scalar -> Character in
+            if CharacterSet.alphanumerics.contains(scalar) || scalar == "+" || scalar == "#" {
+                return Character(scalar)
+            }
+            if scalar == "&" {
+                return " "
+            }
+            return " "
+        }
+        var tokens = String(cleaned).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if let first = tokens.first, first == "the" || first == "a" || first == "an", tokens.count > 1 {
+            tokens.removeFirst()
+        }
+        return tokens.joined(separator: " ")
+    }
+}
+
+struct TriviaMatchResult: Equatable {
+    let accepted: Bool
+    let canonical: String?
+    let rarity: Int
+}
+
+struct TriviaPrompt: Codable, Identifiable, Equatable {
+    let id: String
+    let category: String
+    let prompt: String
+    let answers: [TriviaAnswer]
+
+    func evaluate(input: String) -> TriviaMatchResult {
+        let normalized = TriviaNormalizer.normalize(input)
+        guard !normalized.isEmpty else {
+            return TriviaMatchResult(accepted: false, canonical: nil, rarity: 0)
+        }
+        for answer in answers {
+            if TriviaNormalizer.normalize(answer.canonical) == normalized {
+                return TriviaMatchResult(accepted: true, canonical: answer.canonical, rarity: answer.rarity)
+            }
+            for alias in answer.aliases where TriviaNormalizer.normalize(alias) == normalized {
+                return TriviaMatchResult(accepted: true, canonical: answer.canonical, rarity: answer.rarity)
+            }
+        }
+        return TriviaMatchResult(accepted: false, canonical: nil, rarity: 0)
+    }
+
+    var rarestExamples: [TriviaAnswer] {
+        answers.sorted { $0.rarity > $1.rarity }.prefix(3).map { $0 }
+    }
+}
+
+struct TriviaRoundResultItem: Codable, Identifiable, Equatable {
+    var id: String { promptId }
+    let promptId: String
+    let category: String
+    let prompt: String
+    let submitted: String
+    let matchedCanonical: String?
+    let rarity: Int
+    let responseTimeMs: Int
+    let timedOut: Bool
+    let examples: [String]
+}
+
+struct TriviaRoundSummary: Codable, Equatable {
+    let items: [TriviaRoundResultItem]
+    let totalScore: Int
+    let durationPerPrompt: Int
+
+    var acceptedCount: Int {
+        items.filter { $0.matchedCanonical != nil }.count
+    }
+
+    var averageResponseTimeMs: Int? {
+        guard !items.isEmpty else { return nil }
+        let total = items.reduce(0) { $0 + $1.responseTimeMs }
+        return Int((Double(total) / Double(items.count)).rounded())
+    }
+}
+
+enum TriviaSelector {
+    static func select(
+        from bank: [TriviaPrompt],
+        count: Int = SessionRules.triviaPromptsPerRound,
+        recentIds: [String] = []
+    ) -> [TriviaPrompt] {
+        var rng = SystemRandomNumberGenerator()
+        return select(from: bank, count: count, recentIds: recentIds, using: &rng)
+    }
+
+    static func select<R: RandomNumberGenerator>(
+        from bank: [TriviaPrompt],
+        count: Int = SessionRules.triviaPromptsPerRound,
+        recentIds: [String] = [],
+        using rng: inout R
+    ) -> [TriviaPrompt] {
+        guard !bank.isEmpty, count > 0 else { return [] }
+        let target = min(count, bank.count)
+        let recentSet = Set(recentIds)
+        var fresh = bank.filter { !recentSet.contains($0.id) }
+        var stale = bank.filter { recentSet.contains($0.id) }
+        fresh.shuffle(using: &rng)
+        stale.shuffle(using: &rng)
+
+        var chosen: [TriviaPrompt] = []
+        chosen.reserveCapacity(target)
+        for item in fresh {
+            if chosen.count == target { break }
+            chosen.append(item)
+        }
+        if chosen.count < target {
+            for item in stale {
+                if chosen.count == target { break }
+                if !chosen.contains(where: { $0.id == item.id }) {
+                    chosen.append(item)
+                }
+            }
+        }
+        return chosen
+    }
+
+    static func updatedRecentIds(existing: [String], added: [String], limit: Int = 28) -> [String] {
+        var seen = Set<String>()
+        var combined: [String] = []
+        for id in added + existing where !seen.contains(id) {
+            seen.insert(id)
+            combined.append(id)
+        }
+        if combined.count > limit {
+            return Array(combined.prefix(limit))
+        }
+        return combined
+    }
+}
