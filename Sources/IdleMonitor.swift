@@ -79,13 +79,13 @@ final class IdleMonitor: NSObject {
         }
         sawLongIdle = false
         launchPending = true
-        let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.minhle.brainwarmup")
+        let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.minhle.cue")
         let readyToReceiveNotification = runningApps.contains { $0.isFinishedLaunching && !$0.isTerminated }
         var sentNotification = false
         if readyToReceiveNotification {
             DistributedNotificationCenter.default().postNotificationName(
                 Notification.Name(SessionRules.autoWarmupNotification),
-                object: "com.minhle.brainwarmup.monitor",
+                object: "com.minhle.cue.monitor",
                 userInfo: nil,
                 deliverImmediately: true
             )
@@ -104,7 +104,7 @@ final class IdleMonitor: NSObject {
                     if !sentNotification {
                         self?.sawLongIdle = true
                     }
-                    NSLog("Brain Warmup could not open: %@", error.localizedDescription)
+                    NSLog("Cue could not open: %@", error.localizedDescription)
                 }
             }
         }

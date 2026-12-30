@@ -10,14 +10,14 @@ final class WarmupWindow: NSWindow {
 final class WarmupAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var controller: AppController?
-    private let service = SMAppService.agent(plistName: "com.minhle.brainwarmup.monitor.plist")
+    private let service = SMAppService.agent(plistName: "com.minhle.cue.monitor.plist")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         let mainMenu = NSMenu()
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Quit Brain Warmup", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Cue", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
@@ -47,7 +47,7 @@ final class WarmupAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             self,
             selector: #selector(handleAutoWarmupNotification),
             name: Notification.Name(SessionRules.autoWarmupNotification),
-            object: "com.minhle.brainwarmup.monitor"
+            object: "com.minhle.cue.monitor"
         )
 
         registerMonitor()
@@ -86,20 +86,20 @@ final class WarmupAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             if service.status == .requiresApproval {
                 let alert = NSAlert()
                 alert.messageText = "Enable the warm-up monitor"
-                alert.informativeText = "Allow Brain Warmup in System Settings under Login Items & Extensions to open it after inactivity."
+                alert.informativeText = "Allow Cue in System Settings under Login Items & Extensions to open it after inactivity."
                 alert.addButton(withTitle: "Continue")
                 alert.runModal()
             } else if service.status == .notFound {
                 let alert = NSAlert()
                 alert.messageText = "Automatic warm-up could not be enabled"
-                alert.informativeText = "The background monitor is unavailable. You can still open Brain Warmup manually."
+                alert.informativeText = "The background monitor is unavailable. You can still open Cue manually."
                 alert.addButton(withTitle: "Continue")
                 alert.runModal()
             }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Automatic warm-up could not be enabled"
-            alert.informativeText = "You can still open Brain Warmup manually. Check Login Items & Extensions in System Settings.\n\n\(error.localizedDescription)"
+            alert.informativeText = "You can still open Cue manually. Check Login Items & Extensions in System Settings.\n\n\(error.localizedDescription)"
             alert.addButton(withTitle: "Continue")
             alert.runModal()
         }
@@ -120,7 +120,7 @@ final class WarmupAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             backing: .buffered,
             defer: false
         )
-        window.title = "Brain Warmup"
+        window.title = "Cue"
         window.backgroundColor = .white
         window.delegate = self
         window.isReleasedWhenClosed = false
@@ -138,7 +138,7 @@ final class WarmupAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 }
 
 @main
-struct BrainWarmupMain {
+struct CueMain {
     static func main() {
         let app = NSApplication.shared
         let delegate = WarmupAppDelegate()

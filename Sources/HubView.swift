@@ -118,8 +118,8 @@ struct HubView: View {
                     Rectangle().fill(BrandTheme.paleBlue).frame(width: 7, height: 7)
                     Rectangle().fill(BrandTheme.blue).frame(width: 7, height: 7)
                 }
-                Text("BRAIN WARMUP")
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                Text("cue_")
+                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
             }
             Spacer()
             HStack(spacing: 6) {

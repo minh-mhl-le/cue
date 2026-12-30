@@ -11,7 +11,7 @@ swiftc -O \
   "$project_dir/Sources/TriviaBank.swift" \
   "$project_dir/Sources/HistoryStore.swift" \
   "$project_dir/Sources/SessionEngine.swift" \
-  "$project_dir/Tests/BrainWarmupTests.swift" \
-  -o "$tmp_dir/BrainWarmupTests"
+  "$project_dir/Tests/CueTests.swift" \
+  -o "$tmp_dir/CueTests"
 
-"$tmp_dir/BrainWarmupTests"
+"$tmp_dir/CueTests"
