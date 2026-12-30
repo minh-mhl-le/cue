@@ -72,53 +72,84 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                filtersBar
-                statStrip
-                if rounds.isEmpty {
-                    emptyState
-                } else {
-                    typingCharts
-                    mathCharts
-                    triviaCharts
-                    recentRoundsList
+        VStack(alignment: .leading, spacing: 20) {
+            filtersBar
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    statStrip
+                    if rounds.isEmpty {
+                        emptyState
+                    } else {
+                        typingCharts
+                        mathCharts
+                        triviaCharts
+                        recentRoundsList
+                    }
                 }
+                .padding(.bottom, 28)
             }
-            .padding(.bottom, 28)
         }
     }
 
     private var filtersBar: some View {
         HStack(spacing: 12) {
-            Picker("Range", selection: $range) {
+            HStack(spacing: 4) {
                 ForEach(HistoryRange.allCases, id: \.self) { item in
-                    Text(item.label).tag(item)
+                    filterPill(label: item.label, selected: range == item) {
+                        range = item
+                    }
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 320)
+            .padding(3)
+            .background(BrandTheme.surface)
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .stroke(BrandTheme.border, lineWidth: 1)
+            )
+            .cornerRadius(7)
 
             Spacer()
 
-            Picker("Origin", selection: $originFilter) {
+            HStack(spacing: 4) {
                 ForEach(HistoryOriginFilter.allCases, id: \.self) { item in
-                    Text(item.label).tag(item)
+                    filterPill(label: item.label, selected: originFilter == item) {
+                        originFilter = item
+                    }
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 260)
+            .padding(3)
+            .background(BrandTheme.surface)
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .stroke(BrandTheme.border, lineWidth: 1)
+            )
+            .cornerRadius(7)
         }
+    }
+
+    private func filterPill(label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(label, action: action)
+            .buttonStyle(.plain)
+            .font(.system(size: 12, weight: selected ? .semibold : .regular, design: .monospaced))
+            .foregroundColor(selected ? BrandTheme.blue : BrandTheme.muted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(selected ? BrandTheme.paleBlue.opacity(0.45) : Color.clear)
+            )
+    }
+
+    private func roundCountLabel(_ count: Int) -> String {
+        count == 1 ? "1 round" : "\(count) rounds"
     }
 
     private var statStrip: some View {
         HStack(spacing: 12) {
             statTile(title: "FULL WARM-UPS", value: "\(fullWarmupsCount)", detail: range.label)
-            statTile(title: "AVG WPM", value: averageWPM, detail: "\(typingRounds.count) rounds")
-            statTile(title: "BEST MATH", value: bestMathScore, detail: "\(mathRounds.count) rounds")
-            statTile(title: "AVG TRIVIA", value: averageTriviaScore, detail: "\(triviaRounds.count) rounds")
+            statTile(title: "AVG WPM", value: averageWPM, detail: roundCountLabel(typingRounds.count))
+            statTile(title: "BEST MATH", value: bestMathScore, detail: roundCountLabel(mathRounds.count))
+            statTile(title: "AVG TRIVIA", value: averageTriviaScore, detail: roundCountLabel(triviaRounds.count))
         }
     }
 

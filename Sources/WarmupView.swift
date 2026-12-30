@@ -66,10 +66,23 @@ private struct KeyboardCapture: NSViewRepresentable {
                 engine.handleTypingCharacter(ch)
             }
         case .math:
-            if event.keyCode == 51 {
+            switch event.keyCode {
+            case 51:
                 engine.handleMathBackspace()
-            } else if let value = event.characters, value.count == 1, let ch = value.first {
-                engine.handleMathDigit(ch)
+            case 117:
+                engine.handleMathDelete()
+            case 123:
+                engine.moveMathCursorLeft()
+            case 124:
+                engine.moveMathCursorRight()
+            case 115:
+                engine.moveMathCursorToStart()
+            case 119:
+                engine.moveMathCursorToEnd()
+            default:
+                if let value = event.characters, value.count == 1, let ch = value.first {
+                    engine.handleMathDigit(ch)
+                }
             }
         default:
             break
@@ -285,29 +298,48 @@ struct WarmupView: View {
                         .monospacedDigit()
                 }
             }
-            promptText
-                .font(.system(size: 27, design: .monospaced))
-                .lineSpacing(12)
-                .fixedSize(horizontal: false, vertical: true)
+            GeometryReader { geo in
+                let maxChars = Self.maxTypingCharsPerLine(width: geo.size.width)
+                let allLines = TypingLineLayout.wrap(words: engine.typingWords, maxCharsPerLine: maxChars)
+                let window = TypingLineLayout.visibleWindow(
+                    lines: allLines,
+                    position: engine.typingCharacters.count,
+                    visibleCount: 3
+                )
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(window.lines, id: \.startIndex) { line in
+                        lineText(for: line)
+                            .font(.system(size: 27, design: .monospaced))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel("Typing exercise")
+            }
+            .frame(height: 150)
         }
         .frame(maxWidth: 850, alignment: .leading)
     }
 
-    private var promptText: Text {
+    private static let typingCharWidth: CGFloat = {
+        let font = NSFont.monospacedSystemFont(ofSize: 27, weight: .regular)
+        return ("M" as NSString).size(withAttributes: [.font: font]).width
+    }()
+
+    private static func maxTypingCharsPerLine(width: CGFloat) -> Int {
+        guard width > 0, typingCharWidth > 0 else { return 48 }
+        return max(20, Int(floor(width / typingCharWidth)) - 2)
+    }
+
+    private func lineText(for line: TypingLine) -> Text {
         let all = engine.promptCharacters
         let position = engine.typingCharacters.count
-        let start: Int = {
-            guard position > 100 else { return 0 }
-            var index = max(0, position - 50)
-            while index > 0 && all[index - 1] != " " { index -= 1 }
-            return index
-        }()
-        var end = min(all.count, start + 250)
-        while end < all.count && all[end] != " " { end += 1 }
         var output = AttributedString()
-        guard start < end else { return Text(output) }
-        for index in start..<end {
+        let safeStart = max(0, min(line.startIndex, all.count))
+        let safeDisplayEnd = max(safeStart, min(line.displayEndIndex, all.count))
+
+        for index in safeStart..<safeDisplayEnd {
             let character = all[index]
             var letter = AttributedString(String(character))
             if index < position {
@@ -320,6 +352,14 @@ struct WarmupView: View {
                 letter.foregroundColor = BrandTheme.muted
             }
             output.append(letter)
+        }
+
+        // Trailing wrap space indicator when caret sits at the end of a wrapped line.
+        if line.endIndex > line.displayEndIndex && position == line.displayEndIndex {
+            var wrapSpace = AttributedString(" ")
+            wrapSpace.foregroundColor = BrandTheme.blue
+            wrapSpace.backgroundColor = BrandTheme.paleBlue
+            output.append(wrapSpace)
         }
         return Text(output)
     }
@@ -376,20 +416,10 @@ struct WarmupView: View {
                 Text(engine.problem.expression + " =")
                     .font(.system(size: 64, weight: .medium))
                     .monospacedDigit()
-                Text(engine.answer.isEmpty ? " " : engine.answer)
-                    .font(.system(size: 55, weight: .medium))
-                    .monospacedDigit()
-                    .frame(minWidth: 130, minHeight: 94)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5)
-                            .stroke(BrandTheme.paleBlue, lineWidth: 1)
-                    )
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(BrandTheme.blue).frame(height: 2)
-                    }
+                mathAnswerField
             }
             if engine.running {
-                Text("Correct answers advance automatically")
+                Text("← → move caret · Backspace/Delete edit · auto-advances when correct")
                     .font(.system(size: 13, design: .monospaced))
                     .foregroundColor(BrandTheme.muted)
             } else {
@@ -400,6 +430,49 @@ struct WarmupView: View {
                     .foregroundColor(BrandTheme.muted)
             }
         }
+    }
+
+    private var mathAnswerField: some View {
+        let chars = Array(engine.answer)
+        let cursor = min(max(0, engine.mathCursor), chars.count)
+        let prefix = String(chars[0..<cursor])
+        let suffix = String(chars[cursor..<chars.count])
+        return HStack(spacing: 0) {
+            if !prefix.isEmpty {
+                Text(prefix)
+                    .font(.system(size: 55, weight: .medium))
+                    .monospacedDigit()
+            }
+            if engine.running {
+                Rectangle()
+                    .fill(BrandTheme.blue)
+                    .frame(width: chars.isEmpty ? 28 : 22, height: 4)
+                    .offset(y: 26)
+                    .padding(.horizontal, chars.isEmpty ? 0 : 2)
+                    .accessibilityLabel("Math cursor")
+            } else if chars.isEmpty {
+                Text(" ")
+                    .font(.system(size: 55, weight: .medium))
+            }
+            if !suffix.isEmpty {
+                Text(suffix)
+                    .font(.system(size: 55, weight: .medium))
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minWidth: 150, minHeight: 94)
+        .background(Color.white)
+        .overlay(
+            RoundedRectangle(cornerRadius: 5)
+                .stroke(BrandTheme.paleBlue, lineWidth: 1)
+        )
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(BrandTheme.blue).frame(height: 2)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Math answer")
+        .accessibilityValue(engine.answer.isEmpty ? "empty" : "\(engine.answer), cursor at \(cursor)")
     }
 
     private var triviaReadyContent: some View {

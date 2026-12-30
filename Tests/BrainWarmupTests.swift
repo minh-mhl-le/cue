@@ -30,7 +30,9 @@ enum BrainWarmupTests {
     static func main() {
         testIdleEvaluation()
         testTypingMetricsAndPrompts()
+        testTypingLineLayoutSlidingWindow()
         testMathProblems()
+        testMathMovableCaret()
         testTriviaBankAndAliases()
         testTriviaSelectorAvoidsRecentRepeats()
         testLaunchAndSkipRules()
@@ -84,6 +86,89 @@ enum BrainWarmupTests {
         for i in 1..<words.count {
             expect(words[i] != words[i - 1], "avoids immediate duplicate word")
         }
+    }
+
+    static func testTypingLineLayoutSlidingWindow() {
+        let words = TypingPromptGenerator.makeWords(count: 80)
+        let joined = Array(words.joined(separator: " "))
+        let lines = TypingLineLayout.wrap(words: words, maxCharsPerLine: 48)
+        expect(lines.count >= 6, "wraps 80 words into multiple lines")
+        expect(lines.first!.startIndex == 0, "first line starts at 0")
+        expect(lines.last!.endIndex == joined.count, "last line ends at total prompt length")
+
+        for i in 0..<lines.count {
+            let line = lines[i]
+            expect(line.displayEndIndex - line.startIndex <= 48, "line \(i) fits maxCharsPerLine")
+            expect(line.displayEndIndex <= line.endIndex, "displayEnd <= end")
+            if i + 1 < lines.count {
+                expect(line.endIndex == lines[i + 1].startIndex, "contiguous lines without dropped characters")
+                expect(joined[line.displayEndIndex] == " ", "wrap boundary is a space")
+            }
+        }
+
+        // Line 0 and line 1 keep window anchored at 0 (lines 0, 1, 2).
+        let w0 = TypingLineLayout.visibleWindow(lines: lines, position: 0, visibleCount: 3)
+        expect(w0.firstVisibleLine == 0 && w0.currentLineIndex == 0 && w0.lines.count == 3, "line 0 shows 0..2")
+        let w1 = TypingLineLayout.visibleWindow(lines: lines, position: lines[1].startIndex + 5, visibleCount: 3)
+        expect(w1.firstVisibleLine == 0 && w1.currentLineIndex == 1 && w1.lines.count == 3, "line 1 still shows 0..2")
+
+        // Moving into line 2 shifts up by exactly 1 full line (lines 1, 2, 3) and stays stable across the whole line.
+        let w2Start = TypingLineLayout.visibleWindow(lines: lines, position: lines[2].startIndex, visibleCount: 3)
+        let w2End = TypingLineLayout.visibleWindow(lines: lines, position: lines[2].displayEndIndex, visibleCount: 3)
+        expect(w2Start.firstVisibleLine == 1 && w2Start.currentLineIndex == 2, "line 2 shifts to 1..3")
+        expect(w2End.firstVisibleLine == 1 && w2End.lines == w2Start.lines, "no mid-line jump on line 2")
+
+        // Crossing 100+ chars at 150 WPM advances line by line without snapping backwards.
+        var prevFirst = 0
+        for pos in 0..<min(220, joined.count) {
+            let w = TypingLineLayout.visibleWindow(lines: lines, position: pos, visibleCount: 3)
+            expect(w.firstVisibleLine >= prevFirst, "window never jumps backwards at pos \(pos)")
+            expect(w.firstVisibleLine - prevFirst <= 1, "window shifts at most one full line at pos \(pos)")
+            prevFirst = w.firstVisibleLine
+        }
+    }
+
+    static func testMathMovableCaret() {
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        let store = HistoryStore(fileURL: url)
+        let engine = SessionEngine(mode: .individual(.math), store: store, useTimer: false)
+        engine.handleReturn()
+        engine.setMathProblemForTesting(ArithmeticProblem(expression: "4600 + 9", answer: 4609, operation: .add))
+
+        // Type "409", move left twice to sit between '4' and '0' (4_09), then insert '6' -> 4609 auto-advances!
+        engine.handleMathDigit("4")
+        engine.handleMathDigit("0")
+        engine.handleMathDigit("9")
+        expect(engine.answer == "409" && engine.mathCursor == 3, "typed 409 with cursor at end")
+        engine.moveMathCursorLeft()
+        engine.moveMathCursorLeft()
+        expect(engine.mathCursor == 1, "moved caret to index 1 (4_09)")
+        engine.handleMathDigit("6")
+        expect(engine.mathScore == 1 && engine.answer.isEmpty && engine.mathCursor == 0, "inserting 6 at 4_09 auto-advances on 4609")
+
+        // Test Home, End, Backspace, and forward Delete.
+        engine.setMathProblemForTesting(ArithmeticProblem(expression: "100 + 23", answer: 123, operation: .add))
+        engine.handleMathDigit("1")
+        engine.handleMathDigit("9")
+        engine.handleMathDigit("2")
+        engine.handleMathDigit("3")
+        engine.moveMathCursorToStart()
+        expect(engine.mathCursor == 0, "Home moves caret to 0")
+        engine.moveMathCursorRight()
+        expect(engine.mathCursor == 1, "Right moves caret to 1")
+        engine.handleMathDelete()
+        expect(engine.mathScore == 2 && engine.answer.isEmpty && engine.mathCursor == 0, "forward Delete removes 9 and auto-advances on 123")
+
+        // End + Backspace removes last digit safely.
+        engine.setMathProblemForTesting(ArithmeticProblem(expression: "50 + 50", answer: 100, operation: .add))
+        engine.handleMathDigit("1")
+        engine.handleMathDigit("0")
+        engine.moveMathCursorToStart()
+        engine.moveMathCursorToEnd()
+        expect(engine.mathCursor == 2, "End moves caret to answer.count")
+        engine.handleMathBackspace()
+        expect(engine.answer == "1" && engine.mathCursor == 1, "Backspace deletes before caret")
     }
 
     static func testMathProblems() {

@@ -46,6 +46,7 @@ final class SessionEngine: ObservableObject {
 
     @Published private(set) var problem: ArithmeticProblem
     @Published private(set) var answer = ""
+    @Published private(set) var mathCursor = 0
     @Published private(set) var mathScore = 0
     @Published private(set) var mathAttempts: [MathAttemptRecord] = []
 
@@ -206,6 +207,7 @@ final class SessionEngine: ObservableObject {
             phase = .typing(slot: 1)
         } else {
             answer = ""
+            mathCursor = 0
             mathScore = 0
             mathAttempts = []
             problem = ArithmeticProblem.make()
@@ -226,31 +228,76 @@ final class SessionEngine: ObservableObject {
         if !running { return }
         if checkExpired() { return }
         guard character.isASCII, character.isNumber, answer.count < 6 else { return }
-        answer.append(character)
-        if Int(answer) == problem.answer {
-            let now = nowProvider()
-            let elapsedMs = max(0, Int(((problemShownAt.map { now.timeIntervalSince($0) } ?? 0) * 1000).rounded()))
-            mathAttempts.append(
-                MathAttemptRecord(
-                    operation: problem.operation,
-                    responseTimeMs: elapsedMs,
-                    expression: problem.expression,
-                    answer: problem.answer
-                )
-            )
-            mathScore += 1
-            answer = ""
-            problem = ArithmeticProblem.make()
-            problemShownAt = now
-        }
+        let clamped = min(max(0, mathCursor), answer.count)
+        let idx = answer.index(answer.startIndex, offsetBy: clamped)
+        answer.insert(character, at: idx)
+        mathCursor = clamped + 1
+        checkMathAnswer()
     }
 
     func handleMathBackspace() {
         guard !showingSkip, !ended, case .math = phase, running else { return }
         if checkExpired() { return }
-        if !answer.isEmpty {
-            answer.removeLast()
-        }
+        let clamped = min(max(0, mathCursor), answer.count)
+        guard clamped > 0 else { return }
+        let idx = answer.index(answer.startIndex, offsetBy: clamped - 1)
+        answer.remove(at: idx)
+        mathCursor = clamped - 1
+        checkMathAnswer()
+    }
+
+    func handleMathDelete() {
+        guard !showingSkip, !ended, case .math = phase, running else { return }
+        if checkExpired() { return }
+        let clamped = min(max(0, mathCursor), answer.count)
+        guard clamped < answer.count else { return }
+        let idx = answer.index(answer.startIndex, offsetBy: clamped)
+        answer.remove(at: idx)
+        mathCursor = clamped
+        checkMathAnswer()
+    }
+
+    func moveMathCursorLeft() {
+        guard !showingSkip, !ended, case .math = phase, running else { return }
+        if checkExpired() { return }
+        mathCursor = max(0, mathCursor - 1)
+    }
+
+    func moveMathCursorRight() {
+        guard !showingSkip, !ended, case .math = phase, running else { return }
+        if checkExpired() { return }
+        mathCursor = min(answer.count, mathCursor + 1)
+    }
+
+    func moveMathCursorToStart() {
+        guard !showingSkip, !ended, case .math = phase, running else { return }
+        if checkExpired() { return }
+        mathCursor = 0
+    }
+
+    func moveMathCursorToEnd() {
+        guard !showingSkip, !ended, case .math = phase, running else { return }
+        if checkExpired() { return }
+        mathCursor = answer.count
+    }
+
+    private func checkMathAnswer() {
+        guard !answer.isEmpty, Int(answer) == problem.answer else { return }
+        let now = nowProvider()
+        let elapsedMs = max(0, Int(((problemShownAt.map { now.timeIntervalSince($0) } ?? 0) * 1000).rounded()))
+        mathAttempts.append(
+            MathAttemptRecord(
+                operation: problem.operation,
+                responseTimeMs: elapsedMs,
+                expression: problem.expression,
+                answer: problem.answer
+            )
+        )
+        mathScore += 1
+        answer = ""
+        mathCursor = 0
+        problem = ArithmeticProblem.make()
+        problemShownAt = now
     }
 
     func startTrivia() {
@@ -377,6 +424,12 @@ final class SessionEngine: ObservableObject {
 
     func forceFinishRoundForTesting() {
         finishCurrentTimedPhase()
+    }
+
+    func setMathProblemForTesting(_ problem: ArithmeticProblem) {
+        self.problem = problem
+        self.answer = ""
+        self.mathCursor = 0
     }
 
     private func checkExpired() -> Bool {
