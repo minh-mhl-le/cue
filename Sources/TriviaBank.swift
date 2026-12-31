@@ -203,7 +203,7 @@ enum TriviaBank {
                 TriviaAnswer(canonical: "Speed Skating", aliases: [], rarity: 30),
                 TriviaAnswer(canonical: "Ski Jumping", aliases: [], rarity: 60),
                 TriviaAnswer(canonical: "Nordic Combined", aliases: [], rarity: 100),
-                TriviaAnswer(canonical: "Cross-Country Skiing", aliases: ["Cross Country"], rarity: 60),
+                TriviaAnswer(canonical: "Cross-Country Skiing", aliases: ["Cross Country", "XC Skiing"], rarity: 60),
             ]
         ),
         TriviaPrompt(
@@ -212,16 +212,16 @@ enum TriviaBank {
             prompt: "Name a play by William Shakespeare",
             answers: [
                 TriviaAnswer(canonical: "Hamlet", aliases: [], rarity: 10),
-                TriviaAnswer(canonical: "Romeo and Juliet", aliases: ["Romeo & Juliet"], rarity: 10),
+                TriviaAnswer(canonical: "Romeo and Juliet", aliases: ["Romeo & Juliet", "R&J"], rarity: 10),
                 TriviaAnswer(canonical: "Macbeth", aliases: [], rarity: 15),
                 TriviaAnswer(canonical: "Othello", aliases: [], rarity: 30),
                 TriviaAnswer(canonical: "King Lear", aliases: [], rarity: 30),
-                TriviaAnswer(canonical: "A Midsummer Night's Dream", aliases: ["Midsummer Nights Dream", "Midsummer Night's Dream"], rarity: 30),
+                TriviaAnswer(canonical: "A Midsummer Night's Dream", aliases: ["Midsummer Nights Dream", "Midsummer Night's Dream", "Midsummer"], rarity: 30),
                 TriviaAnswer(canonical: "The Tempest", aliases: ["Tempest"], rarity: 60),
                 TriviaAnswer(canonical: "Julius Caesar", aliases: [], rarity: 30),
                 TriviaAnswer(canonical: "Twelfth Night", aliases: [], rarity: 60),
                 TriviaAnswer(canonical: "The Merchant of Venice", aliases: ["Merchant of Venice"], rarity: 60),
-                TriviaAnswer(canonical: "Much Ado About Nothing", aliases: [], rarity: 60),
+                TriviaAnswer(canonical: "Much Ado About Nothing", aliases: ["Much Ado"], rarity: 60),
                 TriviaAnswer(canonical: "Coriolanus", aliases: [], rarity: 85),
                 TriviaAnswer(canonical: "Timon of Athens", aliases: [], rarity: 100),
             ]
@@ -843,7 +843,7 @@ enum TriviaBank {
                 TriviaAnswer(canonical: "Topology", aliases: [], rarity: 60),
                 TriviaAnswer(canonical: "Graph Theory", aliases: [], rarity: 60),
                 TriviaAnswer(canonical: "Game Theory", aliases: [], rarity: 30),
-                TriviaAnswer(canonical: "Differential Equations", aliases: [], rarity: 60),
+                TriviaAnswer(canonical: "Differential Equations", aliases: ["Diff Eq"], rarity: 60),
                 TriviaAnswer(canonical: "Category Theory", aliases: [], rarity: 85),
                 TriviaAnswer(canonical: "Measure Theory", aliases: [], rarity: 100),
             ]

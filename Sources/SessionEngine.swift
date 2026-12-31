@@ -52,8 +52,17 @@ final class SessionEngine: ObservableObject {
     @Published private(set) var mathAttempts: [MathAttemptRecord] = []
 
     @Published private(set) var triviaPrompts: [TriviaPrompt] = []
-    @Published var triviaInput = ""
+    @Published var triviaInput = "" {
+        didSet {
+            guard let pending = triviaPendingCorrection else { return }
+            if TriviaNormalizer.normalize(triviaInput) != TriviaNormalizer.normalize(pending.canonical) {
+                triviaPendingCorrection = nil
+                triviaInlineMessage = nil
+            }
+        }
+    }
     @Published var triviaInlineMessage: String?
+    @Published private(set) var triviaPendingCorrection: (raw: String, canonical: String)?
     @Published private(set) var triviaWrongAttempts: [String] = []
     @Published private(set) var triviaItems: [TriviaRoundResultItem] = []
     @Published var expandedTriviaPromptId: String?
@@ -314,6 +323,7 @@ final class SessionEngine: ObservableObject {
     }
 
     private func beginTriviaPrompt(index: Int) {
+        triviaPendingCorrection = nil
         triviaInput = ""
         triviaInlineMessage = nil
         triviaWrongAttempts = []
@@ -331,17 +341,49 @@ final class SessionEngine: ObservableObject {
         guard !norm.isEmpty else {
             return
         }
+        if let pending = triviaPendingCorrection,
+           norm == TriviaNormalizer.normalize(pending.canonical) {
+            let exact = prompt.evaluate(input: pending.canonical)
+            if exact.accepted, let canonical = exact.canonical {
+                let confirmed = TriviaMatchResult(
+                    accepted: true,
+                    canonical: canonical,
+                    rarity: exact.rarity,
+                    tier: exact.tier,
+                    matchedViaTypo: true
+                )
+                triviaPendingCorrection = nil
+                triviaInlineMessage = nil
+                recordTriviaItem(
+                    prompt: prompt,
+                    index: index,
+                    submitted: pending.raw,
+                    match: confirmed,
+                    timedOut: false
+                )
+                return
+            }
+        }
         let match = prompt.evaluate(input: submitted)
-        if match.accepted {
-            triviaInlineMessage = nil
-            recordTriviaItem(
-                prompt: prompt,
-                index: index,
-                submitted: submitted,
-                match: match,
-                timedOut: false
-            )
+        if match.accepted, let canonical = match.canonical {
+            if match.matchedViaTypo {
+                triviaPendingCorrection = nil
+                triviaInput = canonical
+                triviaPendingCorrection = (raw: submitted, canonical: canonical)
+                triviaInlineMessage = "“\(submitted)” → “\(canonical)” — submit again to confirm · or edit"
+            } else {
+                triviaPendingCorrection = nil
+                triviaInlineMessage = nil
+                recordTriviaItem(
+                    prompt: prompt,
+                    index: index,
+                    submitted: submitted,
+                    match: match,
+                    timedOut: false
+                )
+            }
         } else {
+            triviaPendingCorrection = nil
             let alreadyTried = triviaWrongAttempts.contains { TriviaNormalizer.normalize($0) == norm }
             if alreadyTried {
                 triviaInlineMessage = "Already tried “\(submitted)” — try another."
@@ -379,6 +421,7 @@ final class SessionEngine: ObservableObject {
             allAnswers: nil
         )
         triviaItems.append(item)
+        triviaPendingCorrection = nil
         triviaInlineMessage = nil
         let next = index + 1 < triviaPrompts.count ? index + 1 : nil
         phase = .triviaFeedback(item: item, nextIndex: next)
@@ -393,6 +436,7 @@ final class SessionEngine: ObservableObject {
                 recentIds: store.data.recentTriviaPromptIds
             )
             triviaItems = []
+            triviaPendingCorrection = nil
             triviaInput = ""
             triviaInlineMessage = nil
             triviaWrongAttempts = []
@@ -538,15 +582,26 @@ final class SessionEngine: ObservableObject {
 
         case .trivia(let index):
             let prompt = triviaPrompts[index]
-            let submitted = triviaInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            let match = prompt.evaluate(input: submitted)
-            recordTriviaItem(
-                prompt: prompt,
-                index: index,
-                submitted: submitted,
-                match: match,
-                timedOut: !match.accepted
-            )
+            if let pending = triviaPendingCorrection {
+                triviaPendingCorrection = nil
+                recordTriviaItem(
+                    prompt: prompt,
+                    index: index,
+                    submitted: pending.raw,
+                    match: TriviaMatchResult(accepted: false, canonical: nil, rarity: 0),
+                    timedOut: true
+                )
+            } else {
+                let submitted = triviaInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                let match = prompt.evaluate(input: submitted)
+                recordTriviaItem(
+                    prompt: prompt,
+                    index: index,
+                    submitted: submitted,
+                    match: match,
+                    timedOut: !match.accepted
+                )
+            }
 
         default:
             break
