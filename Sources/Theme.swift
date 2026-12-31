@@ -12,6 +12,34 @@ enum BrandTheme {
     static let successSoft = Color(red: 231 / 255, green: 246 / 255, blue: 237 / 255)
     static let error = Color(red: 185 / 255, green: 56 / 255, blue: 56 / 255)
     static let errorSoft = Color(red: 253 / 255, green: 238 / 255, blue: 238 / 255)
+    static let amber = Color(red: 180 / 255, green: 83 / 255, blue: 9 / 255)
+    static let amberSoft = Color(red: 254 / 255, green: 243 / 255, blue: 199 / 255)
+    static let indigo = Color(red: 79 / 255, green: 70 / 255, blue: 229 / 255)
+    static let indigoSoft = Color(red: 232 / 255, green: 231 / 255, blue: 252 / 255)
+    static let gold = Color(red: 146 / 255, green: 64 / 255, blue: 14 / 255)
+    static let goldSoft = Color(red: 254 / 255, green: 240 / 255, blue: 138 / 255)
+
+    static func tierColor(for tier: TriviaTier) -> Color {
+        switch tier {
+        case .common: return muted
+        case .tooClever: return amber
+        case .solid: return Color(red: 46 / 255, green: 111 / 255, blue: 168 / 255)
+        case .rare: return blue
+        case .deepCut: return indigo
+        case .standout: return gold
+        }
+    }
+
+    static func tierSoftColor(for tier: TriviaTier) -> Color {
+        switch tier {
+        case .common: return emptySquare.opacity(0.75)
+        case .tooClever: return amberSoft
+        case .solid: return Color(red: 224 / 255, green: 239 / 255, blue: 251 / 255)
+        case .rare: return paleBlue.opacity(0.6)
+        case .deepCut: return indigoSoft
+        case .standout: return goldSoft
+        }
+    }
 }
 
 struct PrimaryActionButtonStyle: ButtonStyle {

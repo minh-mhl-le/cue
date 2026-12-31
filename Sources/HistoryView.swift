@@ -306,7 +306,7 @@ struct HistoryView: View {
             } else {
                 HStack(spacing: 20) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Total rarity score")
+                        Text("Total score (out of 700)")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundColor(BrandTheme.muted)
                         Chart(Array(triviaRounds.enumerated()), id: \.element.id) { index, round in
@@ -318,6 +318,7 @@ struct HistoryView: View {
                                 .foregroundStyle(BrandTheme.blue)
                             }
                         }
+                        .chartYScale(domain: 0...700)
                         .frame(height: 150)
                     }
                     VStack(alignment: .leading, spacing: 6) {

@@ -120,7 +120,7 @@ struct WarmupView: View {
         switch engine.phase {
         case .typing, .math:
             return true
-        case .typingResult, .triviaReady, .trivia, .triviaFeedback, .summary:
+        case .typingResult, .mathResult, .triviaReady, .trivia, .triviaFeedback, .summary:
             return false
         }
     }
@@ -229,7 +229,7 @@ struct WarmupView: View {
         switch engine.phase {
         case .typing, .math, .trivia:
             return true
-        case .typingResult, .triviaReady, .triviaFeedback, .summary:
+        case .typingResult, .mathResult, .triviaReady, .triviaFeedback, .summary:
             return false
         }
     }
@@ -242,6 +242,8 @@ struct WarmupView: View {
             return engine.mode.isWarmup ? "TYPING \(slot + 1) RESULT" : "TYPING RESULT"
         case .math:
             return "MENTAL MATH"
+        case .mathResult:
+            return "MATH RESULT"
         case .triviaReady:
             return "TRIVIA · READY"
         case .trivia(let index):
@@ -273,6 +275,8 @@ struct WarmupView: View {
             typingResultContent(slot: slot, metrics: metrics)
         case .math:
             mathContent
+        case .mathResult(let summary, let lastProblem, let lastInput):
+            mathResultContent(summary: summary, lastProblem: lastProblem, lastInput: lastInput)
         case .triviaReady:
             triviaReadyContent
         case .trivia:
@@ -475,12 +479,88 @@ struct WarmupView: View {
         .accessibilityValue(engine.answer.isEmpty ? "empty" : "\(engine.answer), cursor at \(cursor)")
     }
 
+    private func mathResultContent(summary: MathRoundSummary, lastProblem: ArithmeticProblem, lastInput: String) -> some View {
+        VStack(spacing: 26) {
+            Text("Mental math finished")
+                .font(.system(size: 24, weight: .semibold))
+            HStack(spacing: 48) {
+                VStack(spacing: 6) {
+                    Text("\(summary.score)")
+                        .font(.system(size: 64, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundColor(BrandTheme.blue)
+                    Text("CORRECT")
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundColor(BrandTheme.muted)
+                }
+                VStack(spacing: 6) {
+                    Text(summary.averageResponseTimeMs.map { String(format: "%.1fs", Double($0) / 1000.0) } ?? "—")
+                        .font(.system(size: 64, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundColor(BrandTheme.ink)
+                    Text("AVG TIME")
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundColor(BrandTheme.muted)
+                }
+            }
+
+            VStack(spacing: 8) {
+                Text("LAST PROBLEM WHEN TIME RAN OUT")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+                HStack(spacing: 12) {
+                    Text("\(lastProblem.expression) =")
+                        .foregroundColor(BrandTheme.ink)
+                    Text("\(lastProblem.answer)")
+                        .fontWeight(.semibold)
+                        .foregroundColor(BrandTheme.blue)
+                }
+                .font(.system(size: 32, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                Text(lastInput.isEmpty ? "No answer typed" : "You had typed: \(lastInput)")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 18)
+            .background(BrandTheme.surface)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(BrandTheme.border, lineWidth: 1)
+            )
+            .cornerRadius(8)
+
+            if engine.mode.isWarmup {
+                Button("Continue") { engine.continueAfterMathResult() }
+                    .buttonStyle(PrimaryActionButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                Text("Press Return to continue to Trivia")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+            } else {
+                HStack(spacing: 12) {
+                    if let onPlayAgain {
+                        Button("Play again") { onPlayAgain() }
+                            .buttonStyle(PrimaryActionButtonStyle())
+                    }
+                    Button("Back to Hub") { engine.backToHub() }
+                        .buttonStyle(SecondaryActionButtonStyle())
+                    Button("Close") { engine.closeApp() }
+                        .buttonStyle(SecondaryActionButtonStyle())
+                }
+            }
+        }
+    }
+
     private var triviaReadyContent: some View {
         VStack(spacing: 22) {
-            Text("Original Rarity Trivia")
+            Text("Tiered Rarity Trivia")
                 .font(.system(size: 30, weight: .semibold))
-            Text("\(engine.triviaPrompts.count) prompts · \(engine.durations.triviaPerPrompt)s each · rarer valid answers score higher")
+            Text("\(engine.triviaPrompts.count) prompts · \(engine.durations.triviaPerPrompt)s each · 6 tiers (10–100 pts, max \(engine.triviaPrompts.count * 100))")
                 .font(.system(size: 14, design: .monospaced))
+                .foregroundColor(BrandTheme.muted)
+            Text("Wrong guesses keep the clock running — timing out is the only 0.")
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundColor(BrandTheme.muted)
             Button("Start trivia") { engine.startTrivia() }
                 .buttonStyle(PrimaryActionButtonStyle())
@@ -508,30 +588,41 @@ struct WarmupView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 700)
 
-                HStack(spacing: 12) {
-                    TextField("Type your answer…", text: $engine.triviaInput)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 20, design: .monospaced))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .frame(maxWidth: 420)
-                        .background(Color.white)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(BrandTheme.paleBlue, lineWidth: 1.5)
-                        )
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(BrandTheme.blue).frame(height: 2)
-                        }
-                        .focused($triviaFieldFocused)
-                        .onSubmit {
-                            engine.submitTriviaAnswer()
-                        }
+                VStack(spacing: 10) {
+                    if let message = engine.triviaInlineMessage {
+                        Text(message)
+                            .font(.system(size: 13, weight: .medium, design: .monospaced))
+                            .foregroundColor(BrandTheme.amber)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(BrandTheme.amberSoft)
+                            .cornerRadius(6)
+                    }
+                    HStack(spacing: 12) {
+                        TextField("Type your answer…", text: $engine.triviaInput)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 20, design: .monospaced))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: 420)
+                            .background(Color.white)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(engine.triviaInlineMessage == nil ? BrandTheme.paleBlue : BrandTheme.amber, lineWidth: 1.5)
+                            )
+                            .overlay(alignment: .bottom) {
+                                Rectangle().fill(engine.triviaInlineMessage == nil ? BrandTheme.blue : BrandTheme.amber).frame(height: 2)
+                            }
+                            .focused($triviaFieldFocused)
+                            .onSubmit {
+                                engine.submitTriviaAnswer()
+                            }
 
-                    Button("Submit") { engine.submitTriviaAnswer() }
-                        .buttonStyle(PrimaryActionButtonStyle())
+                        Button("Submit") { engine.submitTriviaAnswer() }
+                            .buttonStyle(PrimaryActionButtonStyle())
+                    }
                 }
-                Text("Press Return to submit · fixed rarity score (1–100)")
+                Text("Keep guessing until accepted · timeout is the only 0 · 6 tiers (10–100)")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundColor(BrandTheme.muted)
             }
@@ -539,46 +630,124 @@ struct WarmupView: View {
     }
 
     private func triviaFeedbackContent(item: TriviaRoundResultItem, nextIndex: Int?) -> some View {
-        VStack(spacing: 20) {
-            if let canonical = item.matchedCanonical {
-                Text("ACCEPTED")
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundColor(BrandTheme.success)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(BrandTheme.successSoft)
-                    .cornerRadius(4)
-                Text(canonical)
-                    .font(.system(size: 34, weight: .semibold))
-                Text("+\(item.rarity) rarity points")
-                    .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                    .foregroundColor(BrandTheme.blue)
+        VStack(spacing: 16) {
+            if let canonical = item.matchedCanonical, let tier = item.resolvedTier {
+                tierBadge(tier)
+                HStack(spacing: 10) {
+                    Text(canonical)
+                        .font(.system(size: 32, weight: .semibold))
+                    if item.matchedViaTypo == true {
+                        Text("typo corrected")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(BrandTheme.muted)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(BrandTheme.surface)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(BrandTheme.border, lineWidth: 1))
+                            .cornerRadius(4)
+                    }
+                }
+                Text("+\(tier.points) pts")
+                    .font(.system(size: 19, weight: .semibold, design: .monospaced))
+                    .foregroundColor(BrandTheme.tierColor(for: tier))
+                Text(tier.flavor)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
             } else {
-                Text(item.timedOut ? "TIME UP" : "NOT MATCHED")
+                Text("TIME UP")
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundColor(BrandTheme.error)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(BrandTheme.errorSoft)
                     .cornerRadius(4)
-                Text(item.submitted.isEmpty ? "No answer submitted" : "“\(item.submitted)”")
-                    .font(.system(size: 24, weight: .medium))
+                Text(item.submitted.isEmpty ? "No accepted answer in time" : "Last guess: “\(item.submitted)”")
+                    .font(.system(size: 22, weight: .medium))
                     .foregroundColor(BrandTheme.ink)
-                Text("+0 points")
+                Text("+0 pts")
                     .font(.system(size: 16, design: .monospaced))
                     .foregroundColor(BrandTheme.muted)
             }
-            if !item.examples.isEmpty {
-                Text("Rare picks: \(item.examples.joined(separator: " · "))")
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundColor(BrandTheme.muted)
+
+            if let choices = item.allAnswers, !choices.isEmpty {
+                triviaRankedListView(choices: choices, matchedCanonical: item.matchedCanonical, maxHeight: 230)
+                    .frame(maxWidth: 620)
             }
+
             Button(nextIndex == nil ? "See results" : "Next prompt") {
                 engine.continueAfterTriviaFeedback()
             }
             .buttonStyle(PrimaryActionButtonStyle())
             .keyboardShortcut(.defaultAction)
         }
+    }
+
+    private func tierBadge(_ tier: TriviaTier) -> some View {
+        Text(tier.label.uppercased())
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundColor(BrandTheme.tierColor(for: tier))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(BrandTheme.tierSoftColor(for: tier))
+            .cornerRadius(4)
+    }
+
+    private func triviaRankedListView(choices: [TriviaRankedChoice], matchedCanonical: String?, maxHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("ALL ACCEPTED ANSWERS (\(choices.count)) · RANKED BY TIER")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+                Spacer()
+                Text("100 → 10")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(BrandTheme.muted)
+            }
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(choices) { choice in
+                        let isMine = choice.canonical == matchedCanonical
+                        HStack(spacing: 10) {
+                            Text("+\(choice.points)")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundColor(BrandTheme.tierColor(for: choice.tier))
+                                .frame(width: 42, alignment: .center)
+                                .padding(.vertical, 2)
+                                .background(BrandTheme.tierSoftColor(for: choice.tier))
+                                .cornerRadius(4)
+                            Text(choice.canonical)
+                                .font(.system(size: 13, weight: isMine ? .semibold : .regular, design: .monospaced))
+                                .foregroundColor(BrandTheme.ink)
+                            if isMine {
+                                Text("YOU")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(BrandTheme.blue)
+                                    .cornerRadius(4)
+                            }
+                            Spacer()
+                            Text(choice.tier.label)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(BrandTheme.tierColor(for: choice.tier))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(isMine ? BrandTheme.paleBlue.opacity(0.35) : Color.clear)
+                        .cornerRadius(4)
+                    }
+                }
+            }
+            .frame(maxHeight: maxHeight)
+        }
+        .padding(12)
+        .background(BrandTheme.surface)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(BrandTheme.border, lineWidth: 1)
+        )
+        .cornerRadius(8)
     }
 
     private var summaryContent: some View {
@@ -605,7 +774,7 @@ struct WarmupView: View {
                     if let trivia = engine.lastTriviaSummary {
                         summaryRow(
                             label: "Trivia",
-                            primary: "\(trivia.totalScore) pts",
+                            primary: "\(trivia.totalScore) / \(trivia.maxPossibleScore) pts",
                             secondary: "\(trivia.acceptedCount)/\(trivia.items.count) matched"
                         )
                     }
@@ -613,23 +782,57 @@ struct WarmupView: View {
 
                 if let trivia = engine.lastTriviaSummary, !trivia.items.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("TRIVIA BREAKDOWN")
+                        Text("TRIVIA BREAKDOWN · CLICK A ROW TO SEE EVERY ANSWER")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundColor(BrandTheme.muted)
                         ForEach(trivia.items) { item in
-                            HStack(spacing: 12) {
-                                Text(item.matchedCanonical ?? (item.timedOut ? "Timed out" : "Missed"))
-                                    .font(.system(size: 13, weight: .medium, design: .monospaced))
-                                    .foregroundColor(item.matchedCanonical == nil ? BrandTheme.muted : BrandTheme.ink)
-                                    .frame(width: 170, alignment: .leading)
-                                Text(item.prompt)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(BrandTheme.muted)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("+\(item.rarity)")
-                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                    .foregroundColor(item.rarity > 0 ? BrandTheme.blue : BrandTheme.muted)
+                            let expanded = engine.expandedTriviaPromptId == item.promptId
+                            VStack(alignment: .leading, spacing: 8) {
+                                Button {
+                                    engine.expandedTriviaPromptId = expanded ? nil : item.promptId
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        if let tier = item.resolvedTier {
+                                            Text(tier.label)
+                                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                                .foregroundColor(BrandTheme.tierColor(for: tier))
+                                                .frame(width: 74)
+                                                .padding(.vertical, 2)
+                                                .background(BrandTheme.tierSoftColor(for: tier))
+                                                .cornerRadius(4)
+                                        } else {
+                                            Text("Time up")
+                                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                                .foregroundColor(BrandTheme.error)
+                                                .frame(width: 74)
+                                                .padding(.vertical, 2)
+                                                .background(BrandTheme.errorSoft)
+                                                .cornerRadius(4)
+                                        }
+                                        Text(item.matchedCanonical ?? "Timed out")
+                                            .font(.system(size: 13, weight: .medium, design: .monospaced))
+                                            .foregroundColor(item.matchedCanonical == nil ? BrandTheme.muted : BrandTheme.ink)
+                                            .frame(width: 150, alignment: .leading)
+                                        Text(item.prompt)
+                                            .font(.system(size: 12))
+                                            .foregroundColor(BrandTheme.muted)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("+\(item.rarity)")
+                                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                            .foregroundColor(item.resolvedTier.map { BrandTheme.tierColor(for: $0) } ?? BrandTheme.muted)
+                                        Text(expanded ? "−" : "+")
+                                            .font(.system(size: 13, weight: .medium, design: .monospaced))
+                                            .foregroundColor(BrandTheme.muted)
+                                            .frame(width: 16)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                if expanded, let choices = item.allAnswers, !choices.isEmpty {
+                                    triviaRankedListView(choices: choices, matchedCanonical: item.matchedCanonical, maxHeight: 190)
+                                }
                             }
                         }
                     }
@@ -686,6 +889,7 @@ struct WarmupView: View {
     private var isCompletedScreen: Bool {
         if case .summary = engine.phase { return true }
         if !engine.mode.isWarmup, case .typingResult = engine.phase { return true }
+        if !engine.mode.isWarmup, case .mathResult = engine.phase { return true }
         return false
     }
 
