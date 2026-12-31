@@ -327,10 +327,74 @@ struct MathRoundSummary: Codable, Equatable {
     }
 }
 
+enum TriviaTier: Int, Codable, CaseIterable, Comparable {
+    case common = 10
+    case tooClever = 15
+    case solid = 30
+    case rare = 60
+    case deepCut = 85
+    case standout = 100
+
+    static func < (lhs: TriviaTier, rhs: TriviaTier) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+
+    var points: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .common: return "Common"
+        case .tooClever: return "Too Clever"
+        case .solid: return "Solid"
+        case .rare: return "Rare"
+        case .deepCut: return "Deep Cut"
+        case .standout: return "Standout"
+        }
+    }
+
+    var flavor: String {
+        switch self {
+        case .common: return "The answer everyone blurts out."
+        case .tooClever: return "The go-to “obscure” pick that isn’t actually that obscure."
+        case .solid: return "Clean pull — right past the obvious picks."
+        case .rare: return "Genuinely uncommon. Nice pull."
+        case .deepCut: return "True obscurity. Few reach this far."
+        case .standout: return "The standout gem of this prompt."
+        }
+    }
+
+    static func from(rarity: Int) -> TriviaTier {
+        if let exact = TriviaTier(rawValue: rarity) { return exact }
+        switch rarity {
+        case ...12: return .common
+        case ...20: return .tooClever
+        case ...45: return .solid
+        case ...72: return .rare
+        case ...92: return .deepCut
+        default: return .standout
+        }
+    }
+
+    static var maxScorePerRound: Int {
+        SessionRules.triviaPromptsPerRound * TriviaTier.standout.rawValue
+    }
+}
+
 struct TriviaAnswer: Codable, Equatable {
     let canonical: String
     let aliases: [String]
     let rarity: Int
+
+    var tier: TriviaTier {
+        TriviaTier.from(rarity: rarity)
+    }
+}
+
+struct TriviaRankedChoice: Codable, Identifiable, Equatable {
+    var id: String { "\(points)-\(canonical)" }
+    let canonical: String
+    let tier: TriviaTier
+    let points: Int
 }
 
 enum TriviaNormalizer {
@@ -353,12 +417,55 @@ enum TriviaNormalizer {
         }
         return tokens.joined(separator: " ")
     }
+
+    static func maxAllowedEditDistance(for normalizedTarget: String) -> Int {
+        let length = normalizedTarget.count
+        if length <= 4 { return 0 }
+        if length <= 8 { return 1 }
+        return 2
+    }
+
+    /// Optimal string alignment (restricted Damerau-Levenshtein) distance.
+    static func editDistance(_ a: String, _ b: String) -> Int {
+        let lhs = Array(a)
+        let rhs = Array(b)
+        if lhs.isEmpty { return rhs.count }
+        if rhs.isEmpty { return lhs.count }
+        var dp = Array(repeating: Array(repeating: 0, count: rhs.count + 1), count: lhs.count + 1)
+        for i in 0...lhs.count { dp[i][0] = i }
+        for j in 0...rhs.count { dp[0][j] = j }
+        for i in 1...lhs.count {
+            for j in 1...rhs.count {
+                let cost = lhs[i - 1] == rhs[j - 1] ? 0 : 1
+                var best = min(
+                    dp[i - 1][j] + 1,
+                    dp[i][j - 1] + 1,
+                    dp[i - 1][j - 1] + cost
+                )
+                if i > 1 && j > 1 && lhs[i - 1] == rhs[j - 2] && lhs[i - 2] == rhs[j - 1] {
+                    best = min(best, dp[i - 2][j - 2] + 1)
+                }
+                dp[i][j] = best
+            }
+        }
+        return dp[lhs.count][rhs.count]
+    }
 }
 
 struct TriviaMatchResult: Equatable {
     let accepted: Bool
     let canonical: String?
     let rarity: Int
+    let tier: TriviaTier?
+    let matchedViaTypo: Bool
+
+    init(accepted: Bool, canonical: String?, rarity: Int, tier: TriviaTier? = nil, matchedViaTypo: Bool = false) {
+        self.accepted = accepted
+        self.canonical = canonical
+        self.rarity = rarity
+        self.tier = tier ?? (accepted ? TriviaTier.from(rarity: rarity) : nil)
+        self.matchedViaTypo = matchedViaTypo
+    }
 }
 
 struct TriviaPrompt: Codable, Identifiable, Equatable {
@@ -372,19 +479,60 @@ struct TriviaPrompt: Codable, Identifiable, Equatable {
         guard !normalized.isEmpty else {
             return TriviaMatchResult(accepted: false, canonical: nil, rarity: 0)
         }
+        // Pass 1: exact normalized match on canonical or alias.
         for answer in answers {
             if TriviaNormalizer.normalize(answer.canonical) == normalized {
-                return TriviaMatchResult(accepted: true, canonical: answer.canonical, rarity: answer.rarity)
+                let tier = answer.tier
+                return TriviaMatchResult(accepted: true, canonical: answer.canonical, rarity: tier.points, tier: tier, matchedViaTypo: false)
             }
             for alias in answer.aliases where TriviaNormalizer.normalize(alias) == normalized {
-                return TriviaMatchResult(accepted: true, canonical: answer.canonical, rarity: answer.rarity)
+                let tier = answer.tier
+                return TriviaMatchResult(accepted: true, canonical: answer.canonical, rarity: tier.points, tier: tier, matchedViaTypo: false)
             }
+        }
+        // Pass 2: safe bounded typo match on longer targets (never collapses short symbols like C/C#/C++ or Go/Io).
+        var bestMatch: (answer: TriviaAnswer, distance: Int)?
+        for answer in answers {
+            let candidates = [answer.canonical] + answer.aliases
+            for candidate in candidates {
+                let target = TriviaNormalizer.normalize(candidate)
+                let shortest = min(target.count, normalized.count)
+                guard shortest >= 5 else { continue }
+                let limit = TriviaNormalizer.maxAllowedEditDistance(for: target)
+                guard limit > 0, abs(target.count - normalized.count) <= limit else { continue }
+                let dist = TriviaNormalizer.editDistance(normalized, target)
+                guard dist <= limit else { continue }
+                if let current = bestMatch {
+                    if dist < current.distance || (dist == current.distance && answer.rarity > current.answer.rarity) {
+                        bestMatch = (answer, dist)
+                    }
+                } else {
+                    bestMatch = (answer, dist)
+                }
+            }
+        }
+        if let best = bestMatch {
+            let tier = best.answer.tier
+            return TriviaMatchResult(accepted: true, canonical: best.answer.canonical, rarity: tier.points, tier: tier, matchedViaTypo: true)
         }
         return TriviaMatchResult(accepted: false, canonical: nil, rarity: 0)
     }
 
+    var rankedAnswers: [TriviaAnswer] {
+        answers.sorted { lhs, rhs in
+            if lhs.tier.points != rhs.tier.points {
+                return lhs.tier.points > rhs.tier.points
+            }
+            return lhs.canonical.localizedCaseInsensitiveCompare(rhs.canonical) == .orderedAscending
+        }
+    }
+
+    var rankedChoices: [TriviaRankedChoice] {
+        rankedAnswers.map { TriviaRankedChoice(canonical: $0.canonical, tier: $0.tier, points: $0.tier.points) }
+    }
+
     var rarestExamples: [TriviaAnswer] {
-        answers.sorted { $0.rarity > $1.rarity }.prefix(3).map { $0 }
+        Array(rankedAnswers.prefix(3))
     }
 }
 
@@ -399,6 +547,46 @@ struct TriviaRoundResultItem: Codable, Identifiable, Equatable {
     let responseTimeMs: Int
     let timedOut: Bool
     let examples: [String]
+    let tier: TriviaTier?
+    let wrongAttempts: [String]?
+    let matchedViaTypo: Bool?
+    let allAnswers: [TriviaRankedChoice]?
+
+    init(
+        promptId: String,
+        category: String,
+        prompt: String,
+        submitted: String,
+        matchedCanonical: String?,
+        rarity: Int,
+        responseTimeMs: Int,
+        timedOut: Bool,
+        examples: [String],
+        tier: TriviaTier? = nil,
+        wrongAttempts: [String]? = nil,
+        matchedViaTypo: Bool? = nil,
+        allAnswers: [TriviaRankedChoice]? = nil
+    ) {
+        self.promptId = promptId
+        self.category = category
+        self.prompt = prompt
+        self.submitted = submitted
+        self.matchedCanonical = matchedCanonical
+        self.rarity = rarity
+        self.responseTimeMs = responseTimeMs
+        self.timedOut = timedOut
+        self.examples = examples
+        self.tier = tier
+        self.wrongAttempts = wrongAttempts
+        self.matchedViaTypo = matchedViaTypo
+        self.allAnswers = allAnswers
+    }
+
+    var resolvedTier: TriviaTier? {
+        if let tier { return tier }
+        guard matchedCanonical != nil else { return nil }
+        return TriviaTier.from(rarity: rarity)
+    }
 }
 
 struct TriviaRoundSummary: Codable, Equatable {
@@ -408,6 +596,10 @@ struct TriviaRoundSummary: Codable, Equatable {
 
     var acceptedCount: Int {
         items.filter { $0.matchedCanonical != nil }.count
+    }
+
+    var maxPossibleScore: Int {
+        items.count * TriviaTier.standout.points
     }
 
     var averageResponseTimeMs: Int? {

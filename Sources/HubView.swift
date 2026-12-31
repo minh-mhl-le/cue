@@ -157,7 +157,7 @@ struct HubView: View {
                 roundPill(index: 1, title: "Typing 1", meta: "15s · live WPM")
                 roundPill(index: 2, title: "Typing 2", meta: "15s · live WPM")
                 roundPill(index: 3, title: "Mental math", meta: "120s · auto-advance")
-                roundPill(index: 4, title: "Trivia", meta: "7 × 25s · rarity")
+                roundPill(index: 4, title: "Trivia", meta: "7 × 25s · 6 tiers")
             }
 
             HStack(spacing: 16) {
@@ -274,7 +274,7 @@ struct HubView: View {
 
                 gameCard(
                     title: "Trivia",
-                    detail: "7 prompts · 25s each · offline rarity bank",
+                    detail: "7 prompts · 25s each · 6 tiers (max 700)",
                     button: "Play Trivia"
                 ) { controller.startIndividual(.trivia) }
             }

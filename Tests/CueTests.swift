@@ -34,6 +34,7 @@ enum CueTests {
         testMathProblems()
         testMathMovableCaret()
         testTriviaBankAndAliases()
+        testTriviaFuzzyMatchingAndRanking()
         testTriviaSelectorAvoidsRecentRepeats()
         testLaunchAndSkipRules()
         testSkipAlertPausesTimer()
@@ -41,7 +42,9 @@ enum CueTests {
         testFullWarmupTransitionsAndHistory()
         testSkipSavesCompletedRoundsWithoutFullWarmup()
         testIndividualPlayAndHistoryFilters()
+        testTriviaRetryUntilAcceptedAndTimeout()
         testTriviaTimeoutAndCompletionDedup()
+        testLegacyTriviaHistoryDecode()
         testHistoryCorruptRecovery()
         testLegacyHistoryMigration()
         print("All Cue tests passed.")
@@ -183,39 +186,43 @@ enum CueTests {
     }
 
     static func testTriviaBankAndAliases() {
+        let validTiers = Set(TriviaTier.allCases.map(\.rawValue))
         expect(TriviaBank.all.count >= 25, "trivia bank has enough variety (\(TriviaBank.all.count))")
         var ids = Set<String>()
         for prompt in TriviaBank.all {
             expect(!ids.contains(prompt.id), "duplicate trivia id \(prompt.id)")
             ids.insert(prompt.id)
             expect(!prompt.answers.isEmpty, "prompt \(prompt.id) has answers")
+            var hasStandout = false
             for ans in prompt.answers {
                 expect(!ans.canonical.isEmpty, "empty canonical in \(prompt.id)")
-                expect((1...100).contains(ans.rarity), "rarity out of bounds in \(prompt.id): \(ans.canonical)")
+                expect(validTiers.contains(ans.rarity), "invalid tier \(ans.rarity) in \(prompt.id): \(ans.canonical)")
+                if ans.rarity == TriviaTier.standout.rawValue { hasStandout = true }
             }
+            expect(hasStandout, "prompt \(prompt.id) must have a Standout (100) answer")
         }
 
         let geo = TriviaBank.all.first { $0.id == "geo-landlocked-sa" }!
         let m1 = geo.evaluate(input: "  czech republic! ")
-        expect(m1.accepted && m1.canonical == "Czechia" && m1.rarity == 35, "alias Czech Republic maps to Czechia")
+        expect(m1.accepted && m1.canonical == "Czechia" && m1.rarity == 30 && m1.tier == .solid, "alias Czech Republic maps to Czechia (Solid 30)")
 
         let cheese = TriviaBank.all.first { $0.id == "food-soft-cheese" }!
         let m2 = cheese.evaluate(input: "gruyere")
-        expect(m2.accepted && m2.canonical == "Gruyère" && m2.rarity == 48, "diacritic folding matches Gruyère")
+        expect(m2.accepted && m2.canonical == "Gruyère" && m2.rarity == 60 && m2.tier == .rare, "diacritic folding matches Gruyère (Rare 60)")
 
         let shakespeare = TriviaBank.all.first { $0.id == "lit-shakespeare" }!
         let m3 = shakespeare.evaluate(input: "Tempest")
         expect(m3.accepted && m3.canonical == "The Tempest", "leading article normalization matches The Tempest")
 
         let miss = geo.evaluate(input: "Atlantis")
-        expect(!miss.accepted && miss.canonical == nil && miss.rarity == 0, "unknown answer rejected")
+        expect(!miss.accepted && miss.canonical == nil && miss.rarity == 0 && miss.tier == nil, "unknown answer rejected")
 
         let tech = TriviaBank.all.first { $0.id == "tech-language" }!
         let cMatch = tech.evaluate(input: "C")
         let cppMatch = tech.evaluate(input: "C++")
         let csharpMatch = tech.evaluate(input: "C#")
-        expect(cMatch.accepted && cMatch.canonical == "C" && cMatch.rarity == 20, "C matches C")
-        expect(cppMatch.accepted && cppMatch.canonical == "C++" && cppMatch.rarity == 22, "C++ matches C++, not C")
+        expect(cMatch.accepted && cMatch.canonical == "C" && cMatch.rarity == 15, "C matches C (Too Clever 15)")
+        expect(cppMatch.accepted && cppMatch.canonical == "C++" && cppMatch.rarity == 15, "C++ matches C++, not C")
         expect(!csharpMatch.accepted, "C# is not falsely accepted as C")
 
         let reptiles = TriviaBank.all.first { $0.id == "nat-reptile" }!
@@ -223,6 +230,33 @@ enum CueTests {
 
         let kCountries = TriviaBank.all.first { $0.id == "geo-starts-with-k" }!
         expect(!kCountries.evaluate(input: "South Korea").accepted, "South Korea removed from starts-with-K prompt")
+    }
+
+    static func testTriviaFuzzyMatchingAndRanking() {
+        let geo = TriviaBank.all.first { $0.id == "geo-landlocked-sa" }!
+        let typo = geo.evaluate(input: "Swizerland")
+        expect(typo.accepted && typo.canonical == "Switzerland" && typo.matchedViaTypo, "minor typo matches Switzerland")
+
+        let boardGames = TriviaBank.all.first { $0.id == "game-board-classic" }!
+        expect(!boardGames.evaluate(input: "Io").accepted, "short 2-char guess Io does not fuzzy match Go")
+
+        let trees = TriviaBank.all.first { $0.id == "nat-tree-species" }!
+        expect(!trees.evaluate(input: "male").accepted, "4-char input male does not fuzzy match 5-char Maple")
+
+        let whales = TriviaBank.all.first { $0.id == "nat-whale" }!
+        expect(!whales.evaluate(input: "mink").accepted, "4-char input mink does not fuzzy match 5-char Minke")
+
+        // Ranked list is strictly descending by points, alphabetical within each tier.
+        let ranked = geo.rankedChoices
+        expect(!ranked.isEmpty && ranked.first!.points == 100, "ranked list starts with Standout (100)")
+        for i in 1..<ranked.count {
+            let prev = ranked[i - 1]
+            let curr = ranked[i]
+            expect(prev.points >= curr.points, "ranked list descending by tier points")
+            if prev.points == curr.points {
+                expect(prev.canonical.localizedCaseInsensitiveCompare(curr.canonical) != .orderedDescending, "alphabetical within tier")
+            }
+        }
     }
 
     static func testTriviaSelectorAvoidsRecentRepeats() {
@@ -321,11 +355,23 @@ enum CueTests {
         }
         expect(engine.mathScore == 1, "math auto-advances on correct answer")
         expect(engine.mathAttempts.count == 1 && engine.mathAttempts[0].responseTimeMs == 2400, "math records response time")
+        let lastProb = engine.problem
+        let partialInput = "99"
+        engine.setMathProblemForTesting(lastProb)
+        engine.handleMathDigit("9")
+        engine.handleMathDigit("9")
         engine.forceFinishRoundForTesting()
 
-        expect(engine.phase == .triviaReady, "advances to trivia after math")
+        guard case .mathResult(_, let revealedProblem, let revealedInput) = engine.phase else {
+            expect(false, "expected mathResult after math timer expires")
+            return
+        }
+        expect(revealedProblem == lastProb && revealedInput == partialInput, "mathResult reveals last problem and partial input")
         expect(store.data.rounds.count == 3, "math persisted immediately")
         expect(store.data.completedWarmups.isEmpty, "full warmup not counted before trivia")
+
+        engine.handleReturn()
+        expect(engine.phase == .triviaReady, "Return/Continue advances from mathResult to triviaReady")
 
         engine.startTrivia()
         for idx in 0..<SessionRules.triviaPromptsPerRound {
@@ -489,6 +535,100 @@ enum CueTests {
         engine.handleMathDigit("8")
         engine.handleMathBackspace()
         expect(engine.answer == "9", "math backspace removes last digit")
+    }
+
+    static func testTriviaRetryUntilAcceptedAndTimeout() {
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        let store = HistoryStore(fileURL: url)
+        let clock = TestClock()
+
+        let engine = SessionEngine(mode: .individual(.trivia), store: store, nowProvider: { clock.now }, useTimer: false)
+        engine.startTrivia()
+
+        // Empty submit is ignored and keeps timer running.
+        engine.triviaInput = "   "
+        engine.submitTriviaAnswer()
+        guard case .trivia(let idx0) = engine.phase, idx0 == 0 else {
+            expect(false, "empty submit keeps player on prompt")
+            return
+        }
+        expect(engine.triviaInlineMessage == nil && engine.triviaWrongAttempts.isEmpty, "empty submit records no error")
+
+        // Wrong answer warns inline and keeps timer ticking (no 0 lock-in).
+        engine.triviaInput = "asdfghjkl"
+        clock.advance(4)
+        engine.submitTriviaAnswer()
+        engine.tick()
+        guard case .trivia(let idx1) = engine.phase, idx1 == 0, engine.running else {
+            expect(false, "wrong answer keeps prompt active and timer running")
+            return
+        }
+        expect(engine.remaining == 21, "timer kept running across wrong guess")
+        expect(engine.triviaInlineMessage?.contains("isn’t on the list") == true, "inline miss message shown")
+        expect(engine.triviaWrongAttempts.count == 1, "wrong attempt recorded")
+
+        // Duplicate wrong guess gets specific note.
+        engine.submitTriviaAnswer()
+        expect(engine.triviaInlineMessage?.contains("Already tried") == true, "duplicate wrong guess flagged")
+        expect(engine.triviaWrongAttempts.count == 1, "duplicate wrong guess not double-counted")
+
+        // Valid answer locks in with tier + full ranked answer list.
+        let validAnswer = engine.triviaPrompts[0].answers.first!
+        engine.triviaInput = validAnswer.canonical
+        clock.advance(2)
+        engine.submitTriviaAnswer()
+        guard case .triviaFeedback(let item, _) = engine.phase else {
+            expect(false, "accepted answer moves to triviaFeedback")
+            return
+        }
+        expect(item.matchedCanonical == validAnswer.canonical, "matches canonical")
+        expect(item.resolvedTier == validAnswer.tier && item.rarity == validAnswer.tier.points, "scores exact tier points")
+        expect(item.allAnswers == nil, "allAnswers omitted from persisted item to keep history.json compact")
+        expect(item.wrongAttempts == ["asdfghjkl"], "previous wrong attempts preserved on item")
+    }
+
+    static func testLegacyTriviaHistoryDecode() {
+        let json = """
+        {
+          "completedWarmups": [],
+          "recentTriviaPromptIds": ["old-1"],
+          "rounds": [
+            {
+              "id": "BA64A32B-C261-42BC-A70E-571120D16A12",
+              "kind": "trivia",
+              "origin": "individual",
+              "timestamp": "2026-12-30T04:25:38Z",
+              "trivia": {
+                "durationPerPrompt": 25,
+                "totalScore": 46,
+                "items": [
+                  {
+                    "category": "Literature",
+                    "examples": ["Timon of Athens"],
+                    "matchedCanonical": "The Tempest",
+                    "prompt": "Name a play by William Shakespeare",
+                    "promptId": "lit-shakespeare",
+                    "rarity": 46,
+                    "responseTimeMs": 5000,
+                    "submitted": "Tempest",
+                    "timedOut": false
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(json.utf8).write(to: url)
+        let store = HistoryStore(fileURL: url)
+        expect(store.data.rounds.count == 1, "legacy trivia history decodes cleanly")
+        let item = store.data.rounds[0].trivia?.items[0]
+        expect(item?.resolvedTier == .rare, "legacy rarity 46 maps cleanly to .rare tier")
+        expect(item?.allAnswers == nil && item?.wrongAttempts == nil, "missing v1.1 fields stay nil cleanly")
     }
 
     static func testTriviaTimeoutAndCompletionDedup() {

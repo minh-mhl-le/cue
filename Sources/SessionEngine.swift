@@ -29,6 +29,7 @@ enum SessionPhase: Equatable {
     case typing(slot: Int)
     case typingResult(slot: Int, metrics: TypingMetrics)
     case math
+    case mathResult(summary: MathRoundSummary, lastProblem: ArithmeticProblem, lastInput: String)
     case triviaReady
     case trivia(index: Int)
     case triviaFeedback(item: TriviaRoundResultItem, nextIndex: Int?)
@@ -52,7 +53,10 @@ final class SessionEngine: ObservableObject {
 
     @Published private(set) var triviaPrompts: [TriviaPrompt] = []
     @Published var triviaInput = ""
+    @Published var triviaInlineMessage: String?
+    @Published private(set) var triviaWrongAttempts: [String] = []
     @Published private(set) var triviaItems: [TriviaRoundResultItem] = []
+    @Published var expandedTriviaPromptId: String?
 
     @Published private(set) var typingResults: [TypingMetrics] = []
     @Published private(set) var lastMathSummary: MathRoundSummary?
@@ -149,7 +153,7 @@ final class SessionEngine: ObservableObject {
         switch phase {
         case .typing(let slot), .typingResult(let slot, _):
             return slot
-        case .math:
+        case .math, .mathResult:
             return 2
         case .triviaReady, .trivia, .triviaFeedback:
             return 3
@@ -311,6 +315,8 @@ final class SessionEngine: ObservableObject {
 
     private func beginTriviaPrompt(index: Int) {
         triviaInput = ""
+        triviaInlineMessage = nil
+        triviaWrongAttempts = []
         triviaPromptStartedAt = nowProvider()
         phase = .trivia(index: index)
         startTimer(seconds: durations.triviaPerPrompt)
@@ -318,16 +324,32 @@ final class SessionEngine: ObservableObject {
 
     func submitTriviaAnswer() {
         guard !showingSkip, !ended, case .trivia(let index) = phase else { return }
+        if checkExpired() { return }
         let prompt = triviaPrompts[index]
         let submitted = triviaInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let norm = TriviaNormalizer.normalize(submitted)
+        guard !norm.isEmpty else {
+            return
+        }
         let match = prompt.evaluate(input: submitted)
-        recordTriviaItem(
-            prompt: prompt,
-            index: index,
-            submitted: submitted,
-            match: match,
-            timedOut: false
-        )
+        if match.accepted {
+            triviaInlineMessage = nil
+            recordTriviaItem(
+                prompt: prompt,
+                index: index,
+                submitted: submitted,
+                match: match,
+                timedOut: false
+            )
+        } else {
+            let alreadyTried = triviaWrongAttempts.contains { TriviaNormalizer.normalize($0) == norm }
+            if alreadyTried {
+                triviaInlineMessage = "Already tried “\(submitted)” — try another."
+            } else {
+                triviaWrongAttempts.append(submitted)
+                triviaInlineMessage = "“\(submitted)” isn’t on the list — try again."
+            }
+        }
     }
 
     private func recordTriviaItem(
@@ -350,11 +372,35 @@ final class SessionEngine: ObservableObject {
             rarity: match.accepted ? match.rarity : 0,
             responseTimeMs: clampedMs,
             timedOut: timedOut,
-            examples: prompt.rarestExamples.map { $0.canonical }
+            examples: prompt.rarestExamples.map { $0.canonical },
+            tier: match.accepted ? match.tier : nil,
+            wrongAttempts: triviaWrongAttempts.isEmpty ? nil : triviaWrongAttempts,
+            matchedViaTypo: match.accepted ? match.matchedViaTypo : nil,
+            allAnswers: nil
         )
         triviaItems.append(item)
+        triviaInlineMessage = nil
         let next = index + 1 < triviaPrompts.count ? index + 1 : nil
         phase = .triviaFeedback(item: item, nextIndex: next)
+    }
+
+    func continueAfterMathResult() {
+        guard !showingSkip, !ended, case .mathResult = phase else { return }
+        if mode.isWarmup {
+            triviaPrompts = TriviaSelector.select(
+                from: bank,
+                count: durations.triviaPromptCount,
+                recentIds: store.data.recentTriviaPromptIds
+            )
+            triviaItems = []
+            triviaInput = ""
+            triviaInlineMessage = nil
+            triviaWrongAttempts = []
+            remaining = durations.triviaPerPrompt
+            phase = .triviaReady
+        } else {
+            phase = .summary
+        }
     }
 
     func continueAfterTriviaFeedback() {
@@ -398,6 +444,8 @@ final class SessionEngine: ObservableObject {
             if !running {
                 startMathIfReady()
             }
+        case .mathResult:
+            continueAfterMathResult()
         case .triviaReady:
             startTrivia()
         case .triviaFeedback:
@@ -468,6 +516,8 @@ final class SessionEngine: ObservableObject {
 
         case .math:
             remaining = 0
+            let lastProblem = problem
+            let lastInput = answer
             let summary = MathRoundSummary(
                 score: mathScore,
                 durationSeconds: durations.math,
@@ -482,19 +532,9 @@ final class SessionEngine: ObservableObject {
                     summary: summary
                 )
             )
-            if mode.isWarmup {
-                triviaPrompts = TriviaSelector.select(
-                    from: bank,
-                    count: durations.triviaPromptCount,
-                    recentIds: store.data.recentTriviaPromptIds
-                )
-                triviaItems = []
-                triviaInput = ""
-                remaining = durations.triviaPerPrompt
-                phase = .triviaReady
-            } else {
-                phase = .summary
-            }
+            answer = ""
+            mathCursor = 0
+            phase = .mathResult(summary: summary, lastProblem: lastProblem, lastInput: lastInput)
 
         case .trivia(let index):
             let prompt = triviaPrompts[index]
