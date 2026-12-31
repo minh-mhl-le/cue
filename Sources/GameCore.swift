@@ -496,6 +496,8 @@ struct TriviaPrompt: Codable, Identifiable, Equatable {
             let candidates = [answer.canonical] + answer.aliases
             for candidate in candidates {
                 let target = TriviaNormalizer.normalize(candidate)
+                let shortest = min(target.count, normalized.count)
+                guard shortest >= 5 else { continue }
                 let limit = TriviaNormalizer.maxAllowedEditDistance(for: target)
                 guard limit > 0, abs(target.count - normalized.count) <= limit else { continue }
                 let dist = TriviaNormalizer.editDistance(normalized, target)

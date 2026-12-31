@@ -327,7 +327,8 @@ final class SessionEngine: ObservableObject {
         if checkExpired() { return }
         let prompt = triviaPrompts[index]
         let submitted = triviaInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !submitted.isEmpty else {
+        let norm = TriviaNormalizer.normalize(submitted)
+        guard !norm.isEmpty else {
             return
         }
         let match = prompt.evaluate(input: submitted)
@@ -341,7 +342,6 @@ final class SessionEngine: ObservableObject {
                 timedOut: false
             )
         } else {
-            let norm = TriviaNormalizer.normalize(submitted)
             let alreadyTried = triviaWrongAttempts.contains { TriviaNormalizer.normalize($0) == norm }
             if alreadyTried {
                 triviaInlineMessage = "Already tried “\(submitted)” — try another."
@@ -376,7 +376,7 @@ final class SessionEngine: ObservableObject {
             tier: match.accepted ? match.tier : nil,
             wrongAttempts: triviaWrongAttempts.isEmpty ? nil : triviaWrongAttempts,
             matchedViaTypo: match.accepted ? match.matchedViaTypo : nil,
-            allAnswers: prompt.rankedChoices
+            allAnswers: nil
         )
         triviaItems.append(item)
         triviaInlineMessage = nil

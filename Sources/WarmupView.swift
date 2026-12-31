@@ -669,7 +669,8 @@ struct WarmupView: View {
                     .foregroundColor(BrandTheme.muted)
             }
 
-            if let choices = item.allAnswers, !choices.isEmpty {
+            let choices = item.allAnswers ?? TriviaBank.all.first { $0.id == item.promptId }?.rankedChoices ?? []
+            if !choices.isEmpty {
                 triviaRankedListView(choices: choices, matchedCanonical: item.matchedCanonical, maxHeight: 230)
                     .frame(maxWidth: 620)
             }
@@ -812,6 +813,7 @@ struct WarmupView: View {
                                         Text(item.matchedCanonical ?? "Timed out")
                                             .font(.system(size: 13, weight: .medium, design: .monospaced))
                                             .foregroundColor(item.matchedCanonical == nil ? BrandTheme.muted : BrandTheme.ink)
+                                            .lineLimit(1)
                                             .frame(width: 150, alignment: .leading)
                                         Text(item.prompt)
                                             .font(.system(size: 12))
@@ -830,8 +832,11 @@ struct WarmupView: View {
                                 }
                                 .buttonStyle(.plain)
 
-                                if expanded, let choices = item.allAnswers, !choices.isEmpty {
-                                    triviaRankedListView(choices: choices, matchedCanonical: item.matchedCanonical, maxHeight: 190)
+                                if expanded {
+                                    let choices = item.allAnswers ?? TriviaBank.all.first { $0.id == item.promptId }?.rankedChoices ?? []
+                                    if !choices.isEmpty {
+                                        triviaRankedListView(choices: choices, matchedCanonical: item.matchedCanonical, maxHeight: 190)
+                                    }
                                 }
                             }
                         }

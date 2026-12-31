@@ -240,6 +240,12 @@ enum CueTests {
         let boardGames = TriviaBank.all.first { $0.id == "game-board-classic" }!
         expect(!boardGames.evaluate(input: "Io").accepted, "short 2-char guess Io does not fuzzy match Go")
 
+        let trees = TriviaBank.all.first { $0.id == "nat-tree-species" }!
+        expect(!trees.evaluate(input: "male").accepted, "4-char input male does not fuzzy match 5-char Maple")
+
+        let whales = TriviaBank.all.first { $0.id == "nat-whale" }!
+        expect(!whales.evaluate(input: "mink").accepted, "4-char input mink does not fuzzy match 5-char Minke")
+
         // Ranked list is strictly descending by points, alphabetical within each tier.
         let ranked = geo.rankedChoices
         expect(!ranked.isEmpty && ranked.first!.points == 100, "ranked list starts with Standout (100)")
@@ -578,7 +584,7 @@ enum CueTests {
         }
         expect(item.matchedCanonical == validAnswer.canonical, "matches canonical")
         expect(item.resolvedTier == validAnswer.tier && item.rarity == validAnswer.tier.points, "scores exact tier points")
-        expect(item.allAnswers?.count == engine.triviaPrompts[0].answers.count, "all ranked answers attached")
+        expect(item.allAnswers == nil, "allAnswers omitted from persisted item to keep history.json compact")
         expect(item.wrongAttempts == ["asdfghjkl"], "previous wrong attempts preserved on item")
     }
 
