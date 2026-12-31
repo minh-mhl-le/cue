@@ -43,6 +43,7 @@ enum CueTests {
         testSkipSavesCompletedRoundsWithoutFullWarmup()
         testIndividualPlayAndHistoryFilters()
         testTriviaRetryUntilAcceptedAndTimeout()
+        testTriviaTypoTwoStepConfirm()
         testTriviaTimeoutAndCompletionDedup()
         testLegacyTriviaHistoryDecode()
         testHistoryCorruptRecovery()
@@ -586,6 +587,116 @@ enum CueTests {
         expect(item.resolvedTier == validAnswer.tier && item.rarity == validAnswer.tier.points, "scores exact tier points")
         expect(item.allAnswers == nil, "allAnswers omitted from persisted item to keep history.json compact")
         expect(item.wrongAttempts == ["asdfghjkl"], "previous wrong attempts preserved on item")
+    }
+
+    static func testTriviaTypoTwoStepConfirm() {
+        let url = makeTempHistoryURL()
+        defer { cleanupTempHistory(url) }
+        let store = HistoryStore(fileURL: url)
+        let clock = TestClock()
+
+        let shakespeare = TriviaBank.all.first { $0.id == "lit-shakespeare" }!
+        let winter = TriviaBank.all.first { $0.id == "sport-olympic-winter" }!
+        let math = TriviaBank.all.first { $0.id == "sci-math-branch" }!
+
+        // Shorthand aliases accept directly without typo flag.
+        let rj = shakespeare.evaluate(input: "R&J")
+        expect(rj.accepted && rj.canonical == "Romeo and Juliet" && !rj.matchedViaTypo, "R&J alias accepts directly")
+        let midsummer = shakespeare.evaluate(input: "midsummer")
+        expect(midsummer.accepted && midsummer.canonical == "A Midsummer Night's Dream" && !midsummer.matchedViaTypo, "Midsummer alias accepts directly")
+        let muchAdo = shakespeare.evaluate(input: "much ado")
+        expect(muchAdo.accepted && muchAdo.canonical == "Much Ado About Nothing" && !muchAdo.matchedViaTypo, "Much Ado alias accepts directly")
+        let xc = winter.evaluate(input: "xc skiing")
+        expect(xc.accepted && xc.canonical == "Cross-Country Skiing" && !xc.matchedViaTypo, "XC Skiing alias accepts directly")
+        let diffEq = math.evaluate(input: "diff eq")
+        expect(diffEq.accepted && diffEq.canonical == "Differential Equations" && !diffEq.matchedViaTypo, "Diff Eq alias accepts directly")
+
+        // Deterministic prompt order using a custom 1-prompt bank for each scenario.
+        let singleEngine = SessionEngine(
+            mode: .individual(.trivia),
+            store: store,
+            durations: RoundDurations(typing: 15, math: 120, triviaPerPrompt: 25, triviaPromptCount: 1),
+            bank: [shakespeare],
+            nowProvider: { clock.now },
+            useTimer: false
+        )
+        singleEngine.startTrivia()
+
+        // 1. Typo triggers two-step confirm, swaps input, keeps timer ticking, logs no wrong attempt.
+        singleEngine.triviaInput = "Tempst"
+        clock.advance(3)
+        singleEngine.submitTriviaAnswer()
+        singleEngine.tick()
+        guard case .trivia(let idx) = singleEngine.phase, idx == 0 else {
+            expect(false, "typo must wait for confirmation instead of locking in")
+            return
+        }
+        expect(singleEngine.triviaInput == "The Tempest", "input swapped to canonical answer")
+        expect(singleEngine.triviaPendingCorrection?.raw == "Tempst", "pending correction stores original raw guess")
+        expect(singleEngine.triviaInlineMessage == "“Tempst” → “The Tempest” — submit again to confirm · or edit", "confirm prompt shown")
+        expect(singleEngine.triviaWrongAttempts.isEmpty, "typo suggestion does not log a wrong attempt")
+        expect(singleEngine.remaining == 22, "timer keeps ticking during confirm prompt")
+
+        // 2. Editing away clears pending correction and banner.
+        singleEngine.triviaInput = "Macb"
+        expect(singleEngine.triviaPendingCorrection == nil && singleEngine.triviaInlineMessage == nil, "editing input clears pending correction")
+
+        // 3. Re-submit typo then confirm accepts with original raw text and matchedViaTypo = true.
+        singleEngine.triviaInput = "Tempst"
+        singleEngine.submitTriviaAnswer()
+        expect(singleEngine.triviaPendingCorrection != nil, "pending correction armed again")
+        clock.advance(2)
+        singleEngine.submitTriviaAnswer()
+        guard case .triviaFeedback(let confirmed, _) = singleEngine.phase else {
+            expect(false, "second submit confirms pending correction")
+            return
+        }
+        expect(confirmed.submitted == "Tempst", "confirmed item records original typed guess")
+        expect(confirmed.matchedCanonical == "The Tempest", "confirmed item matches canonical")
+        expect(confirmed.matchedViaTypo == true, "confirmed item records matchedViaTypo = true")
+        expect(confirmed.rarity == 60 && confirmed.resolvedTier == .rare, "confirmed item awards canonical tier points")
+        expect(singleEngine.triviaPendingCorrection == nil && singleEngine.triviaInlineMessage == nil, "confirm clears pending state")
+
+        // 4. Timeout while waiting for confirmation records timedOut = true and 0 pts.
+        let timeoutEngine = SessionEngine(
+            mode: .individual(.trivia),
+            store: store,
+            durations: RoundDurations(typing: 15, math: 120, triviaPerPrompt: 25, triviaPromptCount: 1),
+            bank: [shakespeare],
+            nowProvider: { clock.now },
+            useTimer: false
+        )
+        timeoutEngine.startTrivia()
+        timeoutEngine.triviaInput = "Tempst"
+        timeoutEngine.submitTriviaAnswer()
+        expect(timeoutEngine.triviaInput == "The Tempest", "timeout test starts with swapped canonical text")
+        clock.advance(26)
+        timeoutEngine.tick()
+        guard case .triviaFeedback(let timedOutItem, _) = timeoutEngine.phase else {
+            expect(false, "timeout during pending confirm moves to triviaFeedback")
+            return
+        }
+        expect(timedOutItem.timedOut && timedOutItem.matchedCanonical == nil && timedOutItem.rarity == 0, "unconfirmed typo scores 0 on timeout")
+        expect(timedOutItem.submitted == "Tempst", "timed-out unconfirmed typo records original raw guess")
+        expect(timeoutEngine.triviaPendingCorrection == nil, "timeout clears pending correction")
+
+        // 5. Curated alias stays instant (no confirm prompt).
+        let aliasEngine = SessionEngine(
+            mode: .individual(.trivia),
+            store: store,
+            durations: RoundDurations(typing: 15, math: 120, triviaPerPrompt: 25, triviaPromptCount: 1),
+            bank: [shakespeare],
+            nowProvider: { clock.now },
+            useTimer: false
+        )
+        aliasEngine.startTrivia()
+        aliasEngine.triviaInput = "R&J"
+        aliasEngine.submitTriviaAnswer()
+        guard case .triviaFeedback(let aliasItem, _) = aliasEngine.phase else {
+            expect(false, "curated alias accepts immediately without confirm step")
+            return
+        }
+        expect(aliasItem.matchedCanonical == "Romeo and Juliet" && aliasItem.matchedViaTypo == false, "alias records exact match without typo flag")
     }
 
     static func testLegacyTriviaHistoryDecode() {

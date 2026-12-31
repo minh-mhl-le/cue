@@ -589,13 +589,16 @@ struct WarmupView: View {
                     .frame(maxWidth: 700)
 
                 VStack(spacing: 10) {
+                    let isPendingCorrection = engine.triviaPendingCorrection != nil
+                    let accent = isPendingCorrection ? BrandTheme.blue : BrandTheme.amber
+                    let softAccent = isPendingCorrection ? BrandTheme.paleBlue.opacity(0.45) : BrandTheme.amberSoft
                     if let message = engine.triviaInlineMessage {
                         Text(message)
                             .font(.system(size: 13, weight: .medium, design: .monospaced))
-                            .foregroundColor(BrandTheme.amber)
+                            .foregroundColor(accent)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(BrandTheme.amberSoft)
+                            .background(softAccent)
                             .cornerRadius(6)
                     }
                     HStack(spacing: 12) {
@@ -608,17 +611,17 @@ struct WarmupView: View {
                             .background(Color.white)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6)
-                                    .stroke(engine.triviaInlineMessage == nil ? BrandTheme.paleBlue : BrandTheme.amber, lineWidth: 1.5)
+                                    .stroke(engine.triviaInlineMessage == nil ? BrandTheme.paleBlue : accent, lineWidth: 1.5)
                             )
                             .overlay(alignment: .bottom) {
-                                Rectangle().fill(engine.triviaInlineMessage == nil ? BrandTheme.blue : BrandTheme.amber).frame(height: 2)
+                                Rectangle().fill(engine.triviaInlineMessage == nil ? BrandTheme.blue : accent).frame(height: 2)
                             }
                             .focused($triviaFieldFocused)
                             .onSubmit {
                                 engine.submitTriviaAnswer()
                             }
 
-                        Button("Submit") { engine.submitTriviaAnswer() }
+                        Button(isPendingCorrection ? "Confirm" : "Submit") { engine.submitTriviaAnswer() }
                             .buttonStyle(PrimaryActionButtonStyle())
                     }
                 }
