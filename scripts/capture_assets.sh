@@ -45,8 +45,8 @@ GIFSKI="${GIFSKI:-/opt/homebrew/bin/gifski}"
     [x2][v3]xfade=transition=fade:duration=0.35:offset=4.95[x3]; \
     [x3][v4]xfade=transition=fade:duration=0.35:offset=6.60[x4]; \
     [x4][v5]xfade=transition=fade:duration=0.35:offset=8.25[x5]; \
-    [x5][v6]xfade=transition=fade:duration=0.35:offset=10.10[vout]" \
-  -map "[vout]" -c:v libx264 -preset slow -crf 18 -movflags +faststart \
+    [x5][v6]xfade=transition=fade:duration=0.35:offset=10.10,format=yuv420p[vout]" \
+  -map "[vout]" -c:v libx264 -profile:v high -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -preset slow -crf 18 -movflags +faststart \
   "$assets_dir/demo.mp4"
 
 # Build lean, sharp inline GIF for GitHub README (1280px wide, 15fps via gifski).

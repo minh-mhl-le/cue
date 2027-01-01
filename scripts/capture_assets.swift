@@ -169,6 +169,10 @@ enum CaptureAssets {
                 break
             }
         }
+        guard confirmEngine.currentTriviaPrompt?.id == "sci-human-bone" else {
+            fputs("ERROR: failed to reach sci-human-bone prompt\n", stderr)
+            exit(1)
+        }
         confirmClock.advance(7)
         confirmEngine.triviaInput = "clavicl"
         confirmEngine.submitTriviaAnswer()
@@ -176,7 +180,7 @@ enum CaptureAssets {
         confirmController.activeEngine = confirmEngine
         render(HubView(controller: confirmController), to: outputDir.appendingPathComponent("trivia-confirm.png"))
 
-        // 6. Trivia 6-tier ranked feedback list ("Yuzu" -> Rare +60, YOU tag, "Next prompt")
+        // 6. Trivia 6-tier ranked feedback list ("Yuzu" -> Rare +60, YOU tag)
         let citrusPrompt = TriviaBank.all.first { $0.id == "food-citrus" }!
         let feedbackBank = [citrusPrompt] + fillerPrompts
         let feedbackClock = CaptureClock()
@@ -201,6 +205,10 @@ enum CaptureAssets {
             } else {
                 break
             }
+        }
+        guard feedbackEngine.currentTriviaPrompt?.id == "food-citrus" else {
+            fputs("ERROR: failed to reach food-citrus prompt\n", stderr)
+            exit(1)
         }
         feedbackClock.advance(6)
         feedbackEngine.triviaInput = "yuzu"
