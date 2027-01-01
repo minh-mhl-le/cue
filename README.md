@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" alt="Cue walkthrough: hub, 3-line typing, mental math caret, offline rarity trivia, and history charts" width="760" />
+  <img src="assets/demo.gif" alt="Cue walkthrough: hub, 3-line typing, mental math caret, math result reveal, two-step typo confirm, 6-tier trivia ranked list, and history charts" width="800" />
 </p>
 
 ---
@@ -22,8 +22,8 @@ Opening Cue manually lands on the hub (**Warm-up**, **Play**, **History**). Retu
 
 - **Hub and idle trigger:** Manual launches open the hub; returning after eight hours idle brings the guided warm-up forward once (works even if you leave your Mac awake overnight).
 - **Typing (2 × 15s):** First keystroke starts the clock. Shows live WPM and accuracy across a stable 3-line sliding window that shifts up one full line at a time (no mid-line jumps at 150+ WPM). Each round result stays on screen until you click **Continue** or press Return.
-- **Mental math (120s):** Press Return or click **Start math** to begin. Correct answers advance immediately. A movable blue underline caret (`←` / `→`, `Home` / `End`, `Backspace`, `Delete`) lets you fix or insert digits in place (`4_09` → `4609`) without revealing answer length.
-- **Offline rarity trivia (7 × 25s):** Required final warm-up round and playable standalone from **Play**. Draws seven distinct prompts from a 42-prompt local bank while avoiding recent repeats, matches spelling variants and diacritics via aliases, and scores with fixed rarity values (1–100).
+- **Mental math (120s):** Press Return or click **Start math** to begin. Correct answers advance immediately. A movable blue underline caret (`←` / `→`, `Home` / `End`, `Backspace`, `Delete`) lets you fix or insert digits in place (`4_08` → `4608`) without revealing answer length. When time runs out, the result card reveals the final equation (`= answer`) and any partial digits you typed.
+- **Offline tiered trivia (7 × 25s):** Required final warm-up round and playable standalone from **Play**. Draws seven distinct prompts from a 42-prompt local bank while avoiding recent repeats. Scores across **6 rarity tiers** (`Common` 10, `Too Clever` 15, `Solid` 30, `Rare` 60, `Deep Cut` 85, `Standout` 100 — max `700`), with exactly one `Standout` gem per prompt. Wrong guesses warn inline and keep the clock running (timing out is the only `0`). Fuzzy typo matches trigger a **two-step confirm** (`“clavicl” → “Clavicle” — submit again to confirm · or edit`), while exact answers and curated aliases accept immediately. Every prompt ends with a full ranked answer list (`100 → 10`) tagging your pick `YOU`, also expandable per round on the summary screen.
 - **Local history and charts:** Saves every finished round immediately to `~/Library/Application Support/Cue/history.json`, including individual games and rounds finished before a skip. Counts a full warm-up only when all four rounds finish. Default charts show 30 days with filters for range (`7d`, `30d`, `90d`, `All time`) and origin (`All`, `Warm-ups`, `Individual`). Unreadable JSON files are backed up before resetting.
 
 ## Screenshots
@@ -32,15 +32,19 @@ Opening Cue manually lands on the hub (**Warm-up**, **Play**, **History**). Retu
 | --- | --- |
 | ![Cue hub showing the four warm-up rounds and 14-day activity strip](assets/hub.png) | ![Cue typing round with 3-line monospaced sliding window](assets/typing.png) |
 
-| Mental Math Caret | Offline Rarity Trivia |
+| Mental Math Caret | Math Result Reveal |
 | --- | --- |
-| ![Cue mental math round with floating blue underline caret](assets/math.png) | ![Cue trivia accepted answer feedback showing rarity score](assets/trivia-feedback.png) |
+| ![Cue mental math round with floating blue underline caret](assets/math.png) | ![Cue mental math result card revealing the final equation and partial input](assets/math-result.png) |
+
+| Two-Step Typo Confirm | 6-Tier Trivia Ranked List |
+| --- | --- |
+| ![Cue trivia two-step typo confirmation prompt before accepting](assets/trivia-confirm.png) | ![Cue trivia accepted answer feedback showing tier badge and full ranked answer list](assets/trivia-feedback.png) |
 
 | History & Charts *(representative sample data)* |
 | --- |
 | ![Cue history view showing range and origin filters, stat tiles, and Swift Charts](assets/history.png) |
 
-> A compact MP4 copy of the walkthrough is also included at [`assets/demo.mp4`](assets/demo.mp4).
+> A 2K (`2040×1360`, `30 fps`) MP4 walkthrough is included at [`assets/demo.mp4`](assets/demo.mp4). Screenshots are rendered directly from the SwiftUI views at `4080×2720` via [`scripts/capture_assets.sh`](scripts/capture_assets.sh).
 
 ## Requirements
 
@@ -88,7 +92,7 @@ GitHub Actions (`.github/workflows/checks.yml`) runs both `./scripts/test.sh` an
 ## Limitations
 
 - Real 8-hour idle triggers are covered by unit tests and shortened-threshold checks rather than waiting eight real hours per release.
-- Trivia scoring uses fixed curated rarity values (1–100) rather than live crowdsourced distributions.
+- Trivia scoring uses six curated rarity tiers (`10`–`100` pts per prompt, max `700`) rather than live crowdsourced distributions.
 - Currently targets Apple Silicon (`arm64-apple-macosx13.0`).
 
 ## License
